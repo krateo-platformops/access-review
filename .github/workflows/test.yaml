@@ -1,0 +1,54 @@
+name: test
+
+# Unit tests and the real-apiserver (envtest) integration test, under -race.
+# Runs on tags too, so a release tag carries a test check-run of its own
+# (the installer's pin-CI gate reads the tagged commit's checks).
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # The chart tests (internal/chartrender) and the restricted-client envtest render the
+      # chart with helm; they fail rather than skip when helm is missing in CI.
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - name: image runs as a numeric non-root user
+        # With runAsNonRoot the kubelet can only verify a NUMERIC UID; an image whose USER is a
+        # name (distroless "nonroot") is refused with CreateContainerConfigError. The 0.1.x
+        # releases shipped exactly that and never started on a real cluster.
+        run: |
+          set -euo pipefail
+          user=$(grep -E '^USER ' Dockerfile | tail -1 | awk '{print $2}')
+          echo "USER $user"
+          echo "$user" | grep -Eq '^[0-9]+(:[0-9]+)?$' || { echo "::error::Dockerfile USER '$user' is not numeric"; exit 1; }
+          [ "${user%%:*}" != 0 ] || { echo "::error::Dockerfile USER is root"; exit 1; }
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: vet
+        run: go vet ./...
+      - name: helm lint and render every chart
+        run: make lint-charts
+      - name: closed values schemas accept the install-time global
+        # Helm and chart-inspector inject `global` at install, which no offline render sees:
+        # access-review 0.1.7 passed every check above and could not be installed.
+        run: make check-schema-global
+      - name: unit
+        run: go test -race -count=1 ./...
+      - name: envtest integration
+        run: |
+          ASSETS="$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.23 use "$(make -s print-envtest-version 2>/dev/null || echo 1.35.x)" -p path)"
+          KUBEBUILDER_ASSETS="$ASSETS" go test -race -count=1 -tags integration ./...

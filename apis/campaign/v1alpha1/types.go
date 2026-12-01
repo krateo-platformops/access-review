@@ -1,0 +1,333 @@
+package v1alpha1
+
+import (
+	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
+	prv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
+	"github.com/krateo-platformops/provider-runtime/pkg/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Campaign phases (observed): a campaign moves Open → InReview → Closed.
+const (
+	// PhaseOpen means the campaign has been created and the snapshot of the
+	// grants-in-scope has not been taken yet.
+	PhaseOpen = "Open"
+
+	// PhaseInReview means the snapshot has been taken, reviewers are
+	// assigned, and the controller is collecting/applying decisions.
+	PhaseInReview = "InReview"
+
+	// PhaseClosed means every grant has been decided (or the deadline
+	// expired), every revocation the controller may apply has been applied
+	// (the others are listed in status.manualActions) and the evidence
+	// report has been emitted.
+	PhaseClosed = "Closed"
+)
+
+// Reviewer decision values.
+const (
+	// DecisionApprove keeps the grant: the reviewer attested it is still needed.
+	DecisionApprove = "Approve"
+
+	// DecisionRevoke removes the grant: the controller deletes the
+	// subject from the RoleBinding (and the RoleBinding itself once it
+	// holds no more subjects).
+	DecisionRevoke = "Revoke"
+)
+
+// Deadline expiry behaviors.
+const (
+	// ExpiryKeep leaves undecided grants untouched when the deadline
+	// expires (they are recorded as expired-kept in the evidence report).
+	ExpiryKeep = "Keep"
+
+	// ExpiryRevoke revokes undecided grants when the deadline expires
+	// (recorded as expired-revoked in the evidence report).
+	ExpiryRevoke = "Revoke"
+)
+
+// SystemReviewer is recorded as the reviewer of decisions taken
+// automatically by the controller on deadline expiry.
+const SystemReviewer = "system:deadline"
+
+// A CampaignScope selects the grants (RoleBindings and, optionally,
+// ClusterRoleBindings) that are snapshotted when the campaign opens. Each
+// (binding, subject) pair in scope becomes one reviewable grant: User
+// subjects are direct grants, Group subjects capture group memberships.
+type CampaignScope struct {
+	// Namespaces: namespaces scanned for RoleBindings. If empty, all
+	// namespaces are scanned.
+	// +optional
+	Namespaces []string `json:"namespaces,omitempty"`
+
+	// LabelSelector: restrict the snapshot to bindings matching this
+	// label selector (e.g. only capability-derived bindings).
+	// +optional
+	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// IncludeClusterRoleBindings: also snapshot ClusterRoleBindings.
+	// +optional
+	IncludeClusterRoleBindings bool `json:"includeClusterRoleBindings,omitempty"`
+
+	// SubjectKinds: subject kinds captured as grants. Defaults to
+	// User and Group.
+	// +optional
+	// +kubebuilder:validation:items:Enum=User;Group;ServiceAccount
+	SubjectKinds []string `json:"subjectKinds,omitempty"`
+}
+
+// A ReviewerAssignment assigns a reviewer to (part of) the campaign scope.
+// Grants are distributed deterministically (round-robin) among the
+// reviewers whose namespace restriction matches the grant.
+type ReviewerAssignment struct {
+	// Name: canonical identifier of the reviewer (matches the platform
+	// username used by the portal).
+	Name string `json:"name"`
+
+	// Namespaces: restrict this reviewer to grants living in these
+	// namespaces. If empty, the reviewer can be assigned any grant
+	// (including cluster-scoped ones).
+	// +optional
+	Namespaces []string `json:"namespaces,omitempty"`
+}
+
+// A ReviewDecision records the decision a reviewer took on a single grant
+// of the snapshot. Decisions are appended by the portal (snowplow UI) and
+// applied by the controller: Revoke deletes the grant, Approve keeps it.
+type ReviewDecision struct {
+	// GrantID: id of the grant in the campaign snapshot.
+	GrantID string `json:"grantID"`
+
+	// Decision: the reviewer decision.
+	// +kubebuilder:validation:Enum=Approve;Revoke
+	Decision string `json:"decision"`
+
+	// ReviewedBy: who took the decision.
+	// +optional
+	ReviewedBy string `json:"reviewedBy,omitempty"`
+
+	// ReviewedAt: when the decision was taken.
+	// +optional
+	ReviewedAt *metav1.Time `json:"reviewedAt,omitempty"`
+
+	// Comment: optional reviewer justification (kept in the evidence report).
+	// +optional
+	Comment string `json:"comment,omitempty"`
+}
+
+// An AccessReviewCampaignSpec defines an access review campaign: the scope
+// to snapshot, the reviewers, the deadline and the collected decisions.
+type AccessReviewCampaignSpec struct {
+	// Title: human readable title of the campaign.
+	// +optional
+	Title string `json:"title,omitempty"`
+
+	// Description: purpose of the campaign (kept in the evidence report).
+	// +optional
+	Description string `json:"description,omitempty"`
+
+	// Scope: which grants are snapshotted when the campaign opens.
+	// +optional
+	Scope CampaignScope `json:"scope,omitempty"`
+
+	// Reviewers: who reviews the grants. Grants are assigned
+	// deterministically among matching reviewers.
+	// +kubebuilder:validation:MinItems=1
+	Reviewers []ReviewerAssignment `json:"reviewers"`
+
+	// Deadline: when the campaign closes even if not every grant has been
+	// decided. Undecided grants are handled according to onExpiry.
+	// +optional
+	Deadline *metav1.Time `json:"deadline,omitempty"`
+
+	// OnExpiry: what happens to undecided grants when the deadline
+	// expires: Keep (default) or Revoke.
+	// +kubebuilder:validation:Enum=Keep;Revoke
+	// +kubebuilder:default:=Keep
+	// +optional
+	OnExpiry string `json:"onExpiry,omitempty"`
+
+	// StorageNamespace: namespace where the snapshot and the evidence
+	// report ConfigMaps are stored.
+	// +kubebuilder:default:=krateo-system
+	// +optional
+	StorageNamespace string `json:"storageNamespace,omitempty"`
+
+	// Decisions: the reviewer decisions collected so far, appended by the
+	// portal. The controller applies them (Revoke deletes the grant).
+	// +optional
+	Decisions []ReviewDecision `json:"decisions,omitempty"`
+}
+
+// An ObjectRef locates a namespaced object.
+type ObjectRef struct {
+	// Namespace of the object.
+	Namespace string `json:"namespace"`
+
+	// Name of the object.
+	Name string `json:"name"`
+}
+
+// A ManualAction is a revocation the controller decided but did not apply:
+// removing one subject from a binding that keeps other subjects is an update
+// of the binding, which the apiserver allows only if the controller may
+// `bind` the referenced role. When the role is not one the controller is
+// allowed to bind (chart values rbac.rebindableClusterRoles and
+// rbac.rebindableRoles), the revocation is left to a human and listed here
+// (and in the evidence report, with outcome ManualActionRequired) instead of
+// blocking the campaign.
+type ManualAction struct {
+	// GrantID: id of the grant in the campaign snapshot.
+	GrantID string `json:"grantID"`
+
+	// BindingKind: RoleBinding or ClusterRoleBinding.
+	BindingKind string `json:"bindingKind"`
+
+	// Namespace of the binding (empty for ClusterRoleBindings).
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
+	// Name of the binding.
+	Name string `json:"name"`
+
+	// RoleKind: kind of the role the binding references (Role or ClusterRole).
+	RoleKind string `json:"roleKind"`
+
+	// RoleName: name of the role the binding references.
+	RoleName string `json:"roleName"`
+
+	// SubjectKind: User, Group or ServiceAccount.
+	SubjectKind string `json:"subjectKind"`
+
+	// SubjectName: name of the subject to remove from the binding.
+	SubjectName string `json:"subjectName"`
+
+	// SubjectNamespace: namespace of the subject (ServiceAccounts only).
+	// +optional
+	SubjectNamespace string `json:"subjectNamespace,omitempty"`
+
+	// Reason: why the controller did not apply the revocation, and what to do.
+	Reason string `json:"reason"`
+}
+
+// An AccessReviewCampaignStatus represents the observed state of a campaign.
+type AccessReviewCampaignStatus struct {
+	commonv1.ConditionedStatus `json:",inline"`
+
+	// Phase: observed campaign phase (Open, InReview, Closed).
+	Phase string `json:"phase,omitempty"`
+
+	// TotalGrants: number of grants in the snapshot.
+	TotalGrants *int `json:"totalGrants,omitempty"`
+
+	// Decided: number of grants with a recorded decision.
+	Decided *int `json:"decided,omitempty"`
+
+	// Approved: number of grants approved (kept).
+	Approved *int `json:"approved,omitempty"`
+
+	// Revoked: number of grants revoked.
+	Revoked *int `json:"revoked,omitempty"`
+
+	// Pending: number of grants still awaiting a decision.
+	Pending *int `json:"pending,omitempty"`
+
+	// SnapshotRef: reference to the ConfigMap holding the immutable
+	// snapshot of the grants-in-scope.
+	SnapshotRef *ObjectRef `json:"snapshotRef,omitempty"`
+
+	// EvidenceRef: reference to the ConfigMap holding the evidence report.
+	EvidenceRef *ObjectRef `json:"evidenceRef,omitempty"`
+
+	// EvidenceSHA256: sha256 checksum of the evidence report payload.
+	EvidenceSHA256 string `json:"evidenceSHA256,omitempty"`
+
+	// SnapshotAt: when the snapshot was taken.
+	SnapshotAt *metav1.Time `json:"snapshotAt,omitempty"`
+
+	// ClosedAt: when the campaign closed.
+	ClosedAt *metav1.Time `json:"closedAt,omitempty"`
+
+	// ManualActions: revocations decided but not applied by the controller,
+	// because they need an update of a binding whose role the controller may
+	// not bind. They do not block the campaign: it applies every other
+	// decision and closes, recording these with outcome ManualActionRequired.
+	// +optional
+	ManualActions []ManualAction `json:"manualActions,omitempty"`
+
+	// AppliedRevocations: ids of the grants whose revocation this controller
+	// applied (the binding deleted, or the subject removed from it), each
+	// recorded in the audit trail when it was applied. A later pass that
+	// finds them gone does not count them as found already in effect.
+	// +optional
+	AppliedRevocations []string `json:"appliedRevocations,omitempty"`
+
+	// RefusedRevocations: ids of the grants whose binding update the
+	// apiserver refused (Forbidden). They are left to a human, listed in
+	// manualActions, and never attempted again, so the refusal is recorded
+	// once rather than on every poll.
+	// +optional
+	RefusedRevocations []string `json:"refusedRevocations,omitempty"`
+
+	// RemovalRecordedAt: when the controller, on the deletion of this
+	// campaign, recorded the snapshot and evidence it keeps. Once it is set
+	// the deletion has nothing left to do and the finalizer comes off.
+	// +optional
+	RemovalRecordedAt *metav1.Time `json:"removalRecordedAt,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// An AccessReviewCampaign runs an access review (re-certification)
+// campaign: the controller snapshots the grants-in-scope (RoleBinding and
+// ClusterRoleBinding subjects, including group memberships), reviewers
+// record Approve/Revoke decisions through the portal, the controller
+// applies revocations (revoke = delete the RoleBinding grant) and, once
+// every grant is decided or the deadline expires, emits an audit-grade
+// evidence report.
+// +kubebuilder:printcolumn:name="PHASE",type="string",JSONPath=".status.phase"
+// +kubebuilder:printcolumn:name="GRANTS",type="integer",JSONPath=".status.totalGrants"
+// +kubebuilder:printcolumn:name="DECIDED",type="integer",JSONPath=".status.decided"
+// +kubebuilder:printcolumn:name="REVOKED",type="integer",JSONPath=".status.revoked"
+// +kubebuilder:printcolumn:name="DEADLINE",type="string",JSONPath=".spec.deadline"
+// +kubebuilder:printcolumn:name="READY",type="string",JSONPath=".status.conditions[?(@.type=='Ready')].status"
+// +kubebuilder:printcolumn:name="SYNCED",type="string",JSONPath=".status.conditions[?(@.type=='Synced')].status"
+// +kubebuilder:printcolumn:name="AGE",type="date",JSONPath=".metadata.creationTimestamp"
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope=Cluster,categories={accessreview,krateo}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
+type AccessReviewCampaign struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   AccessReviewCampaignSpec   `json:"spec"`
+	Status AccessReviewCampaignStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// AccessReviewCampaignList contains a list of AccessReviewCampaign.
+type AccessReviewCampaignList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AccessReviewCampaign `json:"items"`
+}
+
+// GetCondition of this AccessReviewCampaign.
+func (mg *AccessReviewCampaign) GetCondition(ct prv1.ConditionType) prv1.Condition {
+	return mg.Status.GetCondition(ct)
+}
+
+// SetConditions of this AccessReviewCampaign.
+func (mg *AccessReviewCampaign) SetConditions(c ...prv1.Condition) {
+	mg.Status.SetConditions(c...)
+}
+
+// GetItems of this AccessReviewCampaignList.
+func (l *AccessReviewCampaignList) GetItems() []resource.Managed {
+	items := make([]resource.Managed, len(l.Items))
+	for i := range l.Items {
+		items[i] = &l.Items[i]
+	}
+	return items
+}

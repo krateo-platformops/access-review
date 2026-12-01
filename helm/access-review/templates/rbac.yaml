@@ -1,0 +1,137 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "access-review.name" . }}-controller
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+rules:
+  # The campaign CRs driven by the controller.
+  - apiGroups: ["accessreview.krateo.io"]
+    resources: ["accessreviewcampaigns"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["accessreview.krateo.io"]
+    resources: ["accessreviewcampaigns/status"]
+    verbs: ["get", "update", "patch"]
+  # Grants-in-scope: snapshotted and, on revoke, updated/deleted.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings", "clusterrolebindings"]
+    verbs: ["get", "list", "watch", "update", "delete"]
+  {{- with .Values.rbac.rebindableClusterRoles }}
+  # Revoking one subject of a binding that keeps others is an update, which the RBAC
+  # escalation check allows only to an identity that may bind the referenced role. Scoped to
+  # the listed ClusterRoles (rbac.rebindableClusterRoles), never all roles: covers the
+  # ClusterRoleBindings and RoleBindings that reference them.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["bind"]
+    resourceNames:
+      {{- range . }}
+      - {{ include "access-review.rebindableName" (list "rbac.rebindableClusterRoles" .) | quote }}
+      {{- end }}
+  {{- end }}
+  # The audit records' preview key: whether a target's Namespace carries
+  # krateo.io/purpose=preview-sandbox, read from the apiserver (uncached get).
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get"]
+  # Snapshot and evidence report storage.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create"]
+  # Audit trail: every campaign step emits an event.
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "access-review.name" . }}-controller
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "access-review.name" . }}-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "access-review.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.controller.leaderElection }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "access-review.name" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "access-review.name" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "access-review.name" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "access-review.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- $seen := dict }}
+{{- range .Values.rbac.rebindableRoles }}
+{{- if not .namespace }}
+{{- fail "rbac.rebindableRoles: every entry needs a namespace" }}
+{{- end }}
+{{- if hasKey $seen .namespace }}
+{{- fail (printf "rbac.rebindableRoles: namespace %q is listed twice, merge its names into one entry" .namespace) }}
+{{- end }}
+{{- $_ := set $seen .namespace true }}
+{{- if not .names }}
+{{- fail (printf "rbac.rebindableRoles[%s]: names is empty, which as resourceNames would mean every Role in the namespace" .namespace) }}
+{{- end }}
+---
+# bind on the listed Roles of {{ .namespace }} only (rbac.rebindableRoles): lets the controller
+# update the RoleBindings there that reference them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "access-review.name" $ }}-rebind
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "access-review.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    verbs: ["bind"]
+    resourceNames:
+      {{- $ns := .namespace }}
+      {{- range .names }}
+      - {{ include "access-review.rebindableName" (list (printf "rbac.rebindableRoles[%s]" $ns) .) | quote }}
+      {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "access-review.name" $ }}-rebind
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "access-review.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "access-review.name" $ }}-rebind
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "access-review.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

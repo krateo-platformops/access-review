@@ -1,0 +1,197 @@
+# krateo-access-review
+
+Krateo access-review campaigns — `AccessReviewCampaign` CRD + controller
+(built on [`provider-runtime`](https://github.com/krateoplatformops/provider-runtime)).
+
+An access review (re-certification) campaign is a real workflow with state,
+so it is modeled as a dedicated CRD driven by a lightweight controller:
+
+```
+Open ──snapshot──▶ InReview ──all decided / deadline──▶ Closed
+```
+
+1. **Open** — on creation the controller snapshots the **grants-in-scope**:
+   every `(binding, subject)` pair of the `RoleBinding`s (and optionally
+   `ClusterRoleBinding`s) selected by `spec.scope`. `User` subjects are
+   direct grants, `Group` subjects capture group memberships granted through
+   RBAC. The snapshot is persisted as an **immutable ConfigMap**
+   (`<campaign>-snapshot`, key `grants.json`) and each grant gets a stable
+   id and a deterministically assigned reviewer.
+2. **InReview** — reviewers record `Approve`/`Revoke` decisions through the
+   portal (a snowplow RESTAction appends to `spec.decisions`). The
+   controller applies them: **revoke = delete the RoleBinding grant** (the
+   subject is removed from the binding; the binding itself is deleted once
+   it holds no more subjects). Every action emits a Kubernetes event.
+   Removing a subject from a binding that keeps others is an update, which
+   the controller applies only on bindings whose role it may bind (see
+   [RBAC](#rbac-the-roles-the-controller-may-rebind)); any other such
+   revocation is listed in `status.manualActions` for a human and does not
+   hold the campaign. One failing revocation never stops the others.
+3. **Closed** — once every grant is decided, or the `spec.deadline` expires
+   (undecided grants handled per `spec.onExpiry`: `Keep`, default, or
+   `Revoke`), the controller emits an **audit-grade evidence report**: an
+   immutable, sha256-checksummed ConfigMap (`<campaign>-evidence`, key
+   `evidence.json`) listing every grant with its decision, reviewer,
+   timestamp and final outcome (`Kept`, `Revoked`, `ExpiredKept`,
+   `ExpiredRevoked`, or `ManualActionRequired` with the reason). Snapshot
+   and evidence survive the deletion of the campaign CR.
+
+See [`examples/campaign.yaml`](examples/campaign.yaml).
+
+## Status
+
+`kubectl get accessreviewcampaigns` shows phase, grant counts, decisions
+and deadline; `status` carries the references (and checksum) of the
+snapshot and evidence ConfigMaps, and `status.manualActions` lists the
+revocations decided but left to a human (binding, role, subject, reason).
+
+## Install
+
+```sh
+helm install access-review-crds oci://ghcr.io/krateo-platformops/charts/access-review-crds --version <x.y.z> -n krateo-system
+helm install access-review oci://ghcr.io/krateo-platformops/charts/access-review --version <x.y.z> -n krateo-system
+```
+
+The `AccessReviewCampaign` CRD ships in its own chart, **`access-review-crds`**
+(`helm/access-review-crds/`), the platform's `<name>-crds` convention: the CRD
+is a template there, so every release upgrades it (Helm installs a chart's
+`crds/` directory once and never upgrades it). Install it **first, at the same
+version** as `access-review`: one release tag publishes both charts with the
+same version. The `access-review` chart ships no CRD since the CRD chart was
+introduced (releases up to 0.1.6 carried it in `crds/`). The CRD carries
+`helm.sh/resource-policy: keep`, so uninstalling `access-review-crds` (by helm,
+or by Krateo deleting its composition) leaves the CRD, and every
+`AccessReviewCampaign`, in place; delete the CRD by hand to remove them.
+
+### Upgrading an install that has the CRD from `crds/`
+
+A CRD that Helm installed from the old chart's `crds/` directory is not owned
+by any release, so the first `helm install`/`upgrade` of `access-review-crds`
+over it fails with `CustomResourceDefinition "accessreviewcampaigns.accessreview.krateo.io"
+... exists and cannot be imported into the current release`. Adopt it into the
+`access-review-crds` release first (no data loss, the CRD is not recreated):
+
+```sh
+kubectl label crd accessreviewcampaigns.accessreview.krateo.io app.kubernetes.io/managed-by=Helm --overwrite
+kubectl annotate crd accessreviewcampaigns.accessreview.krateo.io \
+  meta.helm.sh/release-name=access-review-crds meta.helm.sh/release-namespace=krateo-system --overwrite
+```
+
+The release name and namespace must be the ones the `access-review-crds`
+release is installed with. Helm 3.17+ can do the same with
+`helm install/upgrade --take-ownership`. Krateo's composition controller
+(the installer path) upgrades component charts with Helm's take-ownership, so
+it adopts the existing CRD on its own; the step above is for plain-helm
+installs. No install needs it today: the component is new to the installer.
+
+The `access-review` chart ships the controller `Deployment` and the native RBAC it
+needs (campaigns, role bindings, storage ConfigMaps, events, leader
+election, and `bind` on the roles listed below). Values are validated by
+`helm/access-review/values.schema.json`. Chart `version`, `appVersion` and
+the image tag are all stamped from the release tag (`CHART_VERSION`
+placeholder, `release-tag.yaml`); the image is pushed with the same tag
+(`release-image.yaml`).
+
+### RBAC: the roles the controller may rebind
+
+Revoking the last subject of a binding deletes it, and a delete is not
+subject to RBAC escalation prevention. Revoking one subject of a binding
+that keeps others is an **update**, and the apiserver allows it only to an
+identity that may `bind` the referenced role (or that already holds every
+permission in it). The chart grants the controller `bind` **only on a
+listed set of roles**, never on all roles:
+
+| value | renders | default |
+|---|---|---|
+| `rbac.rebindableClusterRoles` | `bind` on `clusterroles` with `resourceNames` in the controller ClusterRole. Covers ClusterRoleBindings and RoleBindings (any namespace) that reference those ClusterRoles. | the CMP's six predefined roles from `krateo-capability-roles`: `krateo-role-org-admin`, `krateo-role-tenant-admin`, `krateo-role-operator`, `krateo-role-read-only`, `krateo-role-auditor`, `krateo-role-tenant-reader` |
+| `rbac.rebindableRoles` | per entry `{namespace, names}`: a Role `access-review-rebind` with `bind` on those `roles` and its RoleBinding, in that namespace only (the namespace must exist at install). | `[]` (the CMP's predefined roles are all ClusterRoles) |
+
+A wildcard, an empty name or an empty `names` list fails the render (values
+schema, and a template guard if the schema is skipped): an empty
+`resourceNames` would mean every role. An empty `rebindableClusterRoles`
+renders no `bind` rule at all. The controller receives the same lists
+(`ACCESS_REVIEW_REBINDABLE_CLUSTER_ROLES`, `ACCESS_REVIEW_REBINDABLE_ROLES`)
+and attempts an update only on bindings referencing a listed role; for any
+other role the revocation is recorded as a manual action
+(`status.manualActions`, evidence outcome `ManualActionRequired`, a
+`RevocationNeedsManualAction` warning event and a `denied` audit record at
+close) and the campaign still applies every other decision and closes. If
+an assembly renames the capability roles, keep this list in step.
+
+## Audit trail
+
+Every write the controller makes is one OTLP audit record, on
+[`krateo-platformops/audit`](https://github.com/krateo-platformops/audit)
+v0.6.0, schema v1, writer class `controller`. Records go out when
+`OTEL_ENABLED` is set, which the chart passes through `extraEnv` (with
+`OTEL_EXPORTER_OTLP_ENDPOINT`); the collector routes them to `krateo_audit`.
+
+| `krateo.action` | write | verb | outcomes | body (closed set) |
+|---|---|---|---|---|
+| `campaign.snapshot` | create the snapshot ConfigMap | `create` | success, failure | `snapshot recorded`, `snapshot failed` |
+| `revoke.binding` | delete a binding, or remove subjects from it | `delete`, `update` | success, failure; `denied` (verb `update`) for a revocation the controller declines, the role not being rebindable, once at close | `grant revoked`, `grant revocation failed`, `denied: role not rebindable` |
+| `campaign.evidence` | create the evidence ConfigMap, which closes the campaign | `create` | success, failure | `evidence report recorded`, `evidence report failed` |
+| `campaign.remove` | the campaign CR is deleted; the snapshot and evidence ConfigMaps are **kept** | `delete` | `denied`, `krateo.audit.denial_reason` `kept_resource_policy`, one per kept ConfigMap; no request sent, so no method or status | none: the reason is the key |
+
+- **Scope.** Records go out under the instrumentation scope
+  `github.com/krateo-platformops/access-review/audit` (`auditing.Scope`): this
+  component's population in the live `krateo_audit` queries.
+- **Actor.** `user.name` is the controller's own ServiceAccount,
+  `system:serviceaccount:<ns>:<name>`, actor class `controller`. The chart
+  hands both parts to the process through the downward API (`POD_NAMESPACE`,
+  `POD_SERVICE_ACCOUNT`). Without them, records are marked
+  `krateo.audit.incomplete=actor`, never attributed to a guess.
+- **Affected user.** A revoked User or ServiceAccount subject goes in
+  `krateo.audit.affected_user.name`, never in `user.name` or the body. A Group
+  grant names no affected user. The binding identifies it, and the evidence
+  report records the group.
+- **Content hash.** The snapshot and evidence creates carry
+  `krateo.audit.object_ref.content_sha256` (`c1:<sha256>`), computed with the
+  library's canonicaliser (`audit.ContentSHA256`) over the ConfigMap as sent,
+  before the create: it anchors what the evidence said even after the
+  ConfigMap is gone. Never on a Secret. A denied record carries no status code
+  (no authority answered).
+- **Cause.** Every row carries `cause_ref`: the campaign reconciled, at the
+  generation reconciled. A revoke row names no decider. A reader joins it to
+  the signed request row of the `spec.decisions` write, over the campaign's
+  uid and generations.
+- **Target.** `object_ref` is the object written (the binding or the
+  ConfigMap), with its uid and the resourceVersion read. `krateo.audit.preview`
+  comes from the target Namespace's `krateo.io/purpose` label, read from the
+  apiserver (the chart grants `get` on `namespaces` for this only).
+- **What is not recorded (excluded writes).** A reconcile that writes
+  nothing, and a planned revocation found already in effect, are counted, never
+  recorded: `krateo_audit_writes_excluded_total{krateo_action,reason}` on
+  `:8080/metrics`, with `reason` `unchanged` or `already_applied`. The library's
+  own counters (`krateo_audit_records_incomplete_total`,
+  `krateo_audit_recorded_marker_unattached_total`) are served there too.
+- **Once each.** A campaign's deletion records each kept ConfigMap once
+  (`status.removalRecordedAt`), then the finalizer comes off; if a kept
+  ConfigMap cannot be read, nothing is recorded and the deletion is retried.
+  A binding update the apiserver refused is recorded once and left to a human
+  (`status.refusedRevocations`, listed in `status.manualActions`), never
+  attempted again. Grants the controller revoked itself
+  (`status.appliedRevocations`) are not counted as found already in effect on
+  later passes.
+- **Method.** `http.request.method` is on a write that was sent (success or
+  failure); a `denied` record (kept, or a role the controller may not bind)
+  carries none.
+- `campaign.close` is retired. It was a second record for the same evidence
+  create.
+
+Each site is tested through the real Logs SDK (`internal/controllers/campaign/audit_test.go`):
+conformance, the falsifier, sentinel identities and tokens kept out of the body and
+attributes, and the recorded span marker. Every record is also exported over
+OTLP/HTTP and checked with `go tool auditschema check -writer controller`
+(`auditschema_test.go`).
+
+## Development
+
+```sh
+make generate   # deepcopy + CRD manifests (crds/, copied into helm/access-review-crds/templates)
+make build      # compile
+make test       # unit + chart tests (the chart tests need helm on PATH)
+make lint-charts  # helm lint --strict + render of both charts
+make test-integration  # envtest: admin client, and the controller SA with only the chart's RBAC
+make run        # run locally against the current kubeconfig
+```

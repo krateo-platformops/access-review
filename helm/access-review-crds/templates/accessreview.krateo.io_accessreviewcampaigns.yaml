@@ -1,0 +1,441 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: accessreviewcampaigns.accessreview.krateo.io
+spec:
+  group: accessreview.krateo.io
+  names:
+    categories:
+    - accessreview
+    - krateo
+    kind: AccessReviewCampaign
+    listKind: AccessReviewCampaignList
+    plural: accessreviewcampaigns
+    singular: accessreviewcampaign
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: PHASE
+      type: string
+    - jsonPath: .status.totalGrants
+      name: GRANTS
+      type: integer
+    - jsonPath: .status.decided
+      name: DECIDED
+      type: integer
+    - jsonPath: .status.revoked
+      name: REVOKED
+      type: integer
+    - jsonPath: .spec.deadline
+      name: DEADLINE
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Ready')].status
+      name: READY
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Synced')].status
+      name: SYNCED
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          An AccessReviewCampaign runs an access review (re-certification)
+          campaign: the controller snapshots the grants-in-scope (RoleBinding and
+          ClusterRoleBinding subjects, including group memberships), reviewers
+          record Approve/Revoke decisions through the portal, the controller
+          applies revocations (revoke = delete the RoleBinding grant) and, once
+          every grant is decided or the deadline expires, emits an audit-grade
+          evidence report.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              An AccessReviewCampaignSpec defines an access review campaign: the scope
+              to snapshot, the reviewers, the deadline and the collected decisions.
+            properties:
+              deadline:
+                description: |-
+                  Deadline: when the campaign closes even if not every grant has been
+                  decided. Undecided grants are handled according to onExpiry.
+                format: date-time
+                type: string
+              decisions:
+                description: |-
+                  Decisions: the reviewer decisions collected so far, appended by the
+                  portal. The controller applies them (Revoke deletes the grant).
+                items:
+                  description: |-
+                    A ReviewDecision records the decision a reviewer took on a single grant
+                    of the snapshot. Decisions are appended by the portal (snowplow UI) and
+                    applied by the controller: Revoke deletes the grant, Approve keeps it.
+                  properties:
+                    comment:
+                      description: 'Comment: optional reviewer justification (kept
+                        in the evidence report).'
+                      type: string
+                    decision:
+                      description: 'Decision: the reviewer decision.'
+                      enum:
+                      - Approve
+                      - Revoke
+                      type: string
+                    grantID:
+                      description: 'GrantID: id of the grant in the campaign snapshot.'
+                      type: string
+                    reviewedAt:
+                      description: 'ReviewedAt: when the decision was taken.'
+                      format: date-time
+                      type: string
+                    reviewedBy:
+                      description: 'ReviewedBy: who took the decision.'
+                      type: string
+                  required:
+                  - decision
+                  - grantID
+                  type: object
+                type: array
+              description:
+                description: 'Description: purpose of the campaign (kept in the evidence
+                  report).'
+                type: string
+              onExpiry:
+                default: Keep
+                description: |-
+                  OnExpiry: what happens to undecided grants when the deadline
+                  expires: Keep (default) or Revoke.
+                enum:
+                - Keep
+                - Revoke
+                type: string
+              reviewers:
+                description: |-
+                  Reviewers: who reviews the grants. Grants are assigned
+                  deterministically among matching reviewers.
+                items:
+                  description: |-
+                    A ReviewerAssignment assigns a reviewer to (part of) the campaign scope.
+                    Grants are distributed deterministically (round-robin) among the
+                    reviewers whose namespace restriction matches the grant.
+                  properties:
+                    name:
+                      description: |-
+                        Name: canonical identifier of the reviewer (matches the platform
+                        username used by the portal).
+                      type: string
+                    namespaces:
+                      description: |-
+                        Namespaces: restrict this reviewer to grants living in these
+                        namespaces. If empty, the reviewer can be assigned any grant
+                        (including cluster-scoped ones).
+                      items:
+                        type: string
+                      type: array
+                  required:
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+              scope:
+                description: 'Scope: which grants are snapshotted when the campaign
+                  opens.'
+                properties:
+                  includeClusterRoleBindings:
+                    description: 'IncludeClusterRoleBindings: also snapshot ClusterRoleBindings.'
+                    type: boolean
+                  labelSelector:
+                    description: |-
+                      LabelSelector: restrict the snapshot to bindings matching this
+                      label selector (e.g. only capability-derived bindings).
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  namespaces:
+                    description: |-
+                      Namespaces: namespaces scanned for RoleBindings. If empty, all
+                      namespaces are scanned.
+                    items:
+                      type: string
+                    type: array
+                  subjectKinds:
+                    description: |-
+                      SubjectKinds: subject kinds captured as grants. Defaults to
+                      User and Group.
+                    items:
+                      enum:
+                      - User
+                      - Group
+                      - ServiceAccount
+                      type: string
+                    type: array
+                type: object
+              storageNamespace:
+                default: krateo-system
+                description: |-
+                  StorageNamespace: namespace where the snapshot and the evidence
+                  report ConfigMaps are stored.
+                type: string
+              title:
+                description: 'Title: human readable title of the campaign.'
+                type: string
+            required:
+            - reviewers
+            type: object
+          status:
+            description: An AccessReviewCampaignStatus represents the observed state
+              of a campaign.
+            properties:
+              appliedRevocations:
+                description: |-
+                  AppliedRevocations: ids of the grants whose revocation this controller
+                  applied (the binding deleted, or the subject removed from it), each
+                  recorded in the audit trail when it was applied. A later pass that
+                  finds them gone does not count them as found already in effect.
+                items:
+                  type: string
+                type: array
+              approved:
+                description: 'Approved: number of grants approved (kept).'
+                type: integer
+              closedAt:
+                description: 'ClosedAt: when the campaign closed.'
+                format: date-time
+                type: string
+              conditions:
+                description: Conditions of the resource.
+                items:
+                  description: A Condition that may apply to a resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        LastTransitionTime is the last time this condition transitioned from one
+                        status to another.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        A Message containing details about this condition's last transition from
+                        one status to another, if any.
+                      type: string
+                    reason:
+                      description: A Reason for this condition's last transition from
+                        one status to another.
+                      type: string
+                    status:
+                      description: Status of this condition; is it currently True,
+                        False, or Unknown?
+                      type: string
+                    type:
+                      description: |-
+                        Type of this condition. At most one of each condition type may apply to
+                        a resource at any point in time.
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              decided:
+                description: 'Decided: number of grants with a recorded decision.'
+                type: integer
+              evidenceRef:
+                description: 'EvidenceRef: reference to the ConfigMap holding the
+                  evidence report.'
+                properties:
+                  name:
+                    description: Name of the object.
+                    type: string
+                  namespace:
+                    description: Namespace of the object.
+                    type: string
+                required:
+                - name
+                - namespace
+                type: object
+              evidenceSHA256:
+                description: 'EvidenceSHA256: sha256 checksum of the evidence report
+                  payload.'
+                type: string
+              manualActions:
+                description: |-
+                  ManualActions: revocations decided but not applied by the controller,
+                  because they need an update of a binding whose role the controller may
+                  not bind. They do not block the campaign: it applies every other
+                  decision and closes, recording these with outcome ManualActionRequired.
+                items:
+                  description: |-
+                    A ManualAction is a revocation the controller decided but did not apply:
+                    removing one subject from a binding that keeps other subjects is an update
+                    of the binding, which the apiserver allows only if the controller may
+                    `bind` the referenced role. When the role is not one the controller is
+                    allowed to bind (chart values rbac.rebindableClusterRoles and
+                    rbac.rebindableRoles), the revocation is left to a human and listed here
+                    (and in the evidence report, with outcome ManualActionRequired) instead of
+                    blocking the campaign.
+                  properties:
+                    bindingKind:
+                      description: 'BindingKind: RoleBinding or ClusterRoleBinding.'
+                      type: string
+                    grantID:
+                      description: 'GrantID: id of the grant in the campaign snapshot.'
+                      type: string
+                    name:
+                      description: Name of the binding.
+                      type: string
+                    namespace:
+                      description: Namespace of the binding (empty for ClusterRoleBindings).
+                      type: string
+                    reason:
+                      description: 'Reason: why the controller did not apply the revocation,
+                        and what to do.'
+                      type: string
+                    roleKind:
+                      description: 'RoleKind: kind of the role the binding references
+                        (Role or ClusterRole).'
+                      type: string
+                    roleName:
+                      description: 'RoleName: name of the role the binding references.'
+                      type: string
+                    subjectKind:
+                      description: 'SubjectKind: User, Group or ServiceAccount.'
+                      type: string
+                    subjectName:
+                      description: 'SubjectName: name of the subject to remove from
+                        the binding.'
+                      type: string
+                    subjectNamespace:
+                      description: 'SubjectNamespace: namespace of the subject (ServiceAccounts
+                        only).'
+                      type: string
+                  required:
+                  - bindingKind
+                  - grantID
+                  - name
+                  - reason
+                  - roleKind
+                  - roleName
+                  - subjectKind
+                  - subjectName
+                  type: object
+                type: array
+              pending:
+                description: 'Pending: number of grants still awaiting a decision.'
+                type: integer
+              phase:
+                description: 'Phase: observed campaign phase (Open, InReview, Closed).'
+                type: string
+              refusedRevocations:
+                description: |-
+                  RefusedRevocations: ids of the grants whose binding update the
+                  apiserver refused (Forbidden). They are left to a human, listed in
+                  manualActions, and never attempted again, so the refusal is recorded
+                  once rather than on every poll.
+                items:
+                  type: string
+                type: array
+              removalRecordedAt:
+                description: |-
+                  RemovalRecordedAt: when the controller, on the deletion of this
+                  campaign, recorded the snapshot and evidence it keeps. Once it is set
+                  the deletion has nothing left to do and the finalizer comes off.
+                format: date-time
+                type: string
+              revoked:
+                description: 'Revoked: number of grants revoked.'
+                type: integer
+              snapshotAt:
+                description: 'SnapshotAt: when the snapshot was taken.'
+                format: date-time
+                type: string
+              snapshotRef:
+                description: |-
+                  SnapshotRef: reference to the ConfigMap holding the immutable
+                  snapshot of the grants-in-scope.
+                properties:
+                  name:
+                    description: Name of the object.
+                    type: string
+                  namespace:
+                    description: Namespace of the object.
+                    type: string
+                required:
+                - name
+                - namespace
+                type: object
+              totalGrants:
+                description: 'TotalGrants: number of grants in the snapshot.'
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

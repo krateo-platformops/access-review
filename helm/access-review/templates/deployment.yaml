@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "access-review.name" . }}-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "access-review.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "access-review.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "access-review.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: controller
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: ACCESS_REVIEW_DEBUG
+              value: {{ .Values.controller.debug | quote }}
+            - name: ACCESS_REVIEW_POLL_INTERVAL
+              value: {{ .Values.controller.pollInterval | quote }}
+            - name: ACCESS_REVIEW_SYNC_PERIOD
+              value: {{ .Values.controller.syncPeriod | quote }}
+            - name: ACCESS_REVIEW_MAX_RECONCILE_RATE
+              value: {{ .Values.controller.maxReconcileRate | quote }}
+            - name: ACCESS_REVIEW_LEADER_ELECTION
+              value: {{ .Values.controller.leaderElection | quote }}
+            # The roles the chart grants bind on (rbac.*): the controller updates only bindings
+            # that reference them, and reports any other partial revoke as a manual action.
+            - name: ACCESS_REVIEW_REBINDABLE_CLUSTER_ROLES
+              value: {{ include "access-review.rebindableClusterRolesEnv" . | quote }}
+            - name: ACCESS_REVIEW_REBINDABLE_ROLES
+              value: {{ include "access-review.rebindableRolesEnv" . | quote }}
+            # The audit actor: every audit record names this pod's ServiceAccount,
+            # system:serviceaccount:<namespace>:<name> (downward API).
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_SERVICE_ACCOUNT
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
+            {{- range .Values.extraEnv }}
+            {{- if has .name (list "POD_NAMESPACE" "POD_SERVICE_ACCOUNT") }}
+            {{- fail (printf "extraEnv may not set %s: it names the audit actor of every record, and comes only from the pod's own fields (downward API)" .name) }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: 8080
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

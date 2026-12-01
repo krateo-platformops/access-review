@@ -1,0 +1,75 @@
+image:
+  repository: ghcr.io/krateo-platformops/access-review
+  tag: "CHART_VERSION"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  name: access-review-controller
+
+# Controller tuning (mapped to ACCESS_REVIEW_* env vars).
+controller:
+  debug: false
+  # How often each campaign is checked: reviewer decisions are applied and
+  # deadlines evaluated within this interval.
+  pollInterval: 2m
+  syncPeriod: 1h
+  maxReconcileRate: 5
+  leaderElection: true
+
+# Roles the controller may re-bind. Revoking one subject of a binding that keeps other
+# subjects is an UPDATE of the binding, and the apiserver's RBAC escalation check allows that
+# only to an identity that may `bind` the referenced role (or that already holds every
+# permission in it). So the controller is granted `bind`, scoped with resourceNames to the
+# roles listed here and never to all roles. A revocation on a binding that references any
+# other role is not attempted: it is recorded in status.manualActions and in the evidence
+# report (outcome ManualActionRequired) and the campaign still closes. Revoking the last
+# subject deletes the binding, which needs no `bind`, whatever the role.
+# A wildcard or an empty name is refused (an empty resourceNames list would mean ALL roles).
+rbac:
+  # ClusterRoles, by name. `bind` on a ClusterRole covers the ClusterRoleBindings and the
+  # RoleBindings (in any namespace) that reference it. Default: the CMP's six predefined
+  # roles, as rendered by krateo-capability-roles (aggregationRoles.namePrefix
+  # "krateo-role-" + aggregationRoles.roles, plus tenantReader.roleName). Keep it in step
+  # if an assembly overrides those role names.
+  rebindableClusterRoles:
+    - krateo-role-org-admin
+    - krateo-role-tenant-admin
+    - krateo-role-operator
+    - krateo-role-read-only
+    - krateo-role-auditor
+    - krateo-role-tenant-reader
+  # Namespaced Roles, per namespace: each entry renders a Role (bind on those Role names
+  # only) and a RoleBinding in that namespace, so the grant never reaches other namespaces.
+  # The namespace must exist when the chart is installed. Empty by default: the CMP's
+  # predefined roles are all ClusterRoles.
+  #   - namespace: tenant-a
+  #     names: [app-editor]
+  rebindableRoles: []
+
+# Extra env, e.g. OTEL_ENABLED / OTEL_EXPORTER_OTLP_ENDPOINT for the audit + trace plane:
+# the controller emits audit records only when OTEL_ENABLED is set.
+extraEnv: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  # Explicit numeric identity (distroless "nonroot" is UID/GID 65532). runAsNonRoot alone can't
+  # be verified against an image whose USER is a name: the kubelet refuses to start it
+  # (CreateContainerConfigError, seen on the published 0.1.x on kind).
+  runAsUser: 65532
+  runAsGroup: 65532
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL

@@ -1,0 +1,190 @@
+// Package report defines the campaign snapshot and evidence report shapes.
+// Both are stored as JSON in ConfigMaps so that the portal (snowplow
+// RESTActions/widgets) can render the reviewer UI and auditors can consume
+// the evidence without talking to the controller.
+package report
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+)
+
+// Snapshot data keys inside the snapshot/evidence ConfigMaps.
+const (
+	SnapshotKey = "grants.json"
+	EvidenceKey = "evidence.json"
+
+	// ChecksumAnnotation carries the sha256 of the evidence payload on the
+	// evidence ConfigMap (tamper-evidence).
+	ChecksumAnnotation = "accessreview.krateo.io/sha256"
+
+	// CampaignLabel binds snapshot/evidence ConfigMaps to their campaign.
+	CampaignLabel = "accessreview.krateo.io/campaign"
+)
+
+// Grant outcomes recorded in the evidence report.
+const (
+	OutcomeKept           = "Kept"
+	OutcomeRevoked        = "Revoked"
+	OutcomeExpiredKept    = "ExpiredKept"
+	OutcomeExpiredRevoked = "ExpiredRevoked"
+
+	// OutcomeManualActionRequired: the grant was to be revoked (by decision
+	// or on expiry) but the controller could not apply it, because removing
+	// the subject means updating a binding whose role the controller may not
+	// bind. The grant is still live; ManualActionReason says what to do.
+	OutcomeManualActionRequired = "ManualActionRequired"
+)
+
+// A RoleRef identifies the role granted by a binding.
+type RoleRef struct {
+	APIGroup string `json:"apiGroup,omitempty"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+}
+
+// A GrantRecord is one reviewable grant of the snapshot: a single
+// (binding, subject) pair. User subjects are direct grants; Group subjects
+// capture group memberships granted through RBAC.
+type GrantRecord struct {
+	// ID: stable identifier of the grant within the campaign.
+	ID string `json:"id"`
+
+	// BindingKind: RoleBinding or ClusterRoleBinding.
+	BindingKind string `json:"bindingKind"`
+
+	// Namespace of the binding (empty for ClusterRoleBindings).
+	Namespace string `json:"namespace,omitempty"`
+
+	// Name of the binding.
+	Name string `json:"name"`
+
+	// RoleRef: the role granted.
+	RoleRef RoleRef `json:"roleRef"`
+
+	// SubjectKind: User, Group or ServiceAccount.
+	SubjectKind string `json:"subjectKind"`
+
+	// SubjectName: name of the subject.
+	SubjectName string `json:"subjectName"`
+
+	// SubjectNamespace: namespace of the subject (ServiceAccounts only).
+	SubjectNamespace string `json:"subjectNamespace,omitempty"`
+
+	// Reviewer assigned to this grant.
+	Reviewer string `json:"reviewer"`
+}
+
+// GrantID computes the stable id of a grant from its identity fields.
+func GrantID(bindingKind, namespace, name, subjectKind, subjectNamespace, subjectName string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%s|%s",
+		bindingKind, namespace, name, subjectKind, subjectNamespace, subjectName))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// An EvidenceGrant is a grant enriched with its decision and final outcome.
+type EvidenceGrant struct {
+	GrantRecord `json:",inline"`
+
+	// Decision: Approve or Revoke (empty when no decision was recorded).
+	Decision string `json:"decision,omitempty"`
+
+	// ReviewedBy: who took the decision (SystemReviewer on expiry).
+	ReviewedBy string `json:"reviewedBy,omitempty"`
+
+	// ReviewedAt: when the decision was taken (RFC3339).
+	ReviewedAt string `json:"reviewedAt,omitempty"`
+
+	// Comment: reviewer justification.
+	Comment string `json:"comment,omitempty"`
+
+	// Outcome: Kept, Revoked, ExpiredKept, ExpiredRevoked or
+	// ManualActionRequired.
+	Outcome string `json:"outcome"`
+
+	// ManualActionReason: set when Outcome is ManualActionRequired.
+	ManualActionReason string `json:"manualActionReason,omitempty"`
+}
+
+// An EvidenceSummary aggregates the campaign outcomes.
+type EvidenceSummary struct {
+	TotalGrants    int `json:"totalGrants"`
+	Kept           int `json:"kept"`
+	Revoked        int `json:"revoked"`
+	ExpiredKept    int `json:"expiredKept"`
+	ExpiredRevoked int `json:"expiredRevoked"`
+
+	// ManualActionRequired: revocations decided (or due on expiry) that the
+	// controller did not apply; those grants are still live.
+	ManualActionRequired int `json:"manualActionRequired"`
+}
+
+// An Evidence is the audit-grade report emitted when a campaign closes.
+type Evidence struct {
+	// Campaign: name of the AccessReviewCampaign.
+	Campaign string `json:"campaign"`
+
+	// Title and Description of the campaign.
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+
+	// Reviewers assigned to the campaign.
+	Reviewers []string `json:"reviewers"`
+
+	// SnapshotAt: when the grants-in-scope snapshot was taken (RFC3339).
+	SnapshotAt string `json:"snapshotAt"`
+
+	// Deadline of the campaign (RFC3339, empty if none).
+	Deadline string `json:"deadline,omitempty"`
+
+	// OnExpiry behavior configured for undecided grants.
+	OnExpiry string `json:"onExpiry"`
+
+	// ClosedAt: when the campaign closed and this report was generated (RFC3339).
+	ClosedAt string `json:"closedAt"`
+
+	// Summary of the outcomes.
+	Summary EvidenceSummary `json:"summary"`
+
+	// Grants: every grant of the snapshot with decision and outcome.
+	Grants []EvidenceGrant `json:"grants"`
+}
+
+// Marshal serializes the evidence deterministically (grants sorted by id)
+// and returns the payload together with its sha256 checksum.
+func (e *Evidence) Marshal() (payload []byte, sha string, err error) {
+	sort.Slice(e.Grants, func(i, j int) bool { return e.Grants[i].ID < e.Grants[j].ID })
+	payload, err = json.MarshalIndent(e, "", "  ")
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(payload)
+	return payload, hex.EncodeToString(sum[:]), nil
+}
+
+// UnmarshalEvidence parses an evidence payload.
+func UnmarshalEvidence(data []byte) (*Evidence, error) {
+	out := &Evidence{}
+	if err := json.Unmarshal(data, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// MarshalGrants serializes the snapshot deterministically.
+func MarshalGrants(grants []GrantRecord) ([]byte, error) {
+	sort.Slice(grants, func(i, j int) bool { return grants[i].ID < grants[j].ID })
+	return json.MarshalIndent(grants, "", "  ")
+}
+
+// UnmarshalGrants parses a snapshot payload.
+func UnmarshalGrants(data []byte) ([]GrantRecord, error) {
+	var out []GrantRecord
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

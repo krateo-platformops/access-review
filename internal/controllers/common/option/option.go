@@ -1,0 +1,45 @@
+package option
+
+import (
+	"time"
+
+	"github.com/krateo-platformops/provider-runtime/pkg/controller"
+
+	"github.com/krateo-platformops/access-review/internal/auditing"
+	"github.com/krateo-platformops/audit"
+)
+
+// ControllerOptions extends the provider-runtime controller options with
+// the per-reconcile timeout.
+type ControllerOptions struct {
+	controller.Options
+
+	// Timeout for each reconcile.
+	Timeout time.Duration
+}
+
+// SetupOptions are passed to every controller Setup function.
+type SetupOptions struct {
+	Controller ControllerOptions
+
+	// Audit is the canonical OTLP audit-event emitter. It is the
+	// system of record for every campaign transition. A nil Emitter is a
+	// safe no-op (OTel disabled), so the off-path is unaffected.
+	Audit *audit.Emitter
+
+	// Excluded counts the writes the excluded-writes predicate keeps out of the
+	// trail. A nil counter counts nothing.
+	Excluded *auditing.Excluded
+
+	// RebindableClusterRoles: names of the ClusterRoles the controller holds
+	// RBAC `bind` on (chart values rbac.rebindableClusterRoles). Removing one
+	// subject from a binding that keeps other subjects is an update of the
+	// binding, which the apiserver allows only if the controller may bind the
+	// referenced role; for any other role the revocation is reported as a
+	// manual action instead of being attempted.
+	RebindableClusterRoles []string
+
+	// RebindableRoles: namespaced Roles the controller holds `bind` on, as
+	// "<namespace>/<name>" (chart values rbac.rebindableRoles).
+	RebindableRoles []string
+}

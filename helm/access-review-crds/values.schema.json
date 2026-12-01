@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema",
+  "type": "object",
+  "title": "Access Review CRDs",
+  "description": "Dedicated CRD chart for access-review (AccessReviewCampaign). CRDs in a separate chart with their own lifecycle. No tunable values.",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller at install time. Platform-owned.",
+      "additionalProperties": true
+    }
+  }
+}

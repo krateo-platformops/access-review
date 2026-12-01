@@ -1,0 +1,851 @@
+package campaign
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
+
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	"github.com/krateo-platformops/provider-runtime/pkg/meta"
+	"github.com/krateo-platformops/provider-runtime/pkg/ratelimiter"
+	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
+	"github.com/krateo-platformops/provider-runtime/pkg/resource"
+
+	campaignv1alpha1 "github.com/krateo-platformops/access-review/apis/campaign/v1alpha1"
+	"github.com/krateo-platformops/access-review/internal/auditing"
+	"github.com/krateo-platformops/access-review/internal/controllers/common/option"
+	"github.com/krateo-platformops/access-review/internal/report"
+	"github.com/krateo-platformops/audit"
+	plumbingevent "github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
+	"github.com/krateo-platformops/plumbing/ptr"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+var errNotCampaign = errors.New("managed resource is not an AccessReviewCampaign custom resource")
+
+// Audit event reasons/actions: every campaign step emits a Kubernetes
+// event so that the whole review flow is audited end-to-end.
+const (
+	reasonSnapshotTaken   plumbingevent.Reason = "SnapshotTaken"
+	reasonGrantRevoked    plumbingevent.Reason = "GrantRevoked"
+	reasonEvidenceEmitted plumbingevent.Reason = "EvidenceEmitted"
+	reasonCampaignClosed  plumbingevent.Reason = "CampaignClosed"
+	reasonCampaignRemoved plumbingevent.Reason = "CampaignRemoved"
+
+	reasonRevocationNeedsManualAction plumbingevent.Reason = "RevocationNeedsManualAction"
+
+	actionSnapshotGrants plumbingevent.Action = "SnapshotGrants"
+	actionRevokeGrant    plumbingevent.Action = "RevokeGrant"
+	actionCloseCampaign  plumbingevent.Action = "CloseCampaign"
+)
+
+// Logical audit actions (krateo.action attribute) for the OTLP audit stream,
+// one per emit site (see audit.go). campaign.close is retired: closing is the
+// evidence ConfigMap's creation, recorded once as campaign.evidence.
+const (
+	auditActionSnapshot = "campaign.snapshot"
+	auditActionRevoke   = "revoke.binding"
+	auditActionEvidence = "campaign.evidence"
+	auditActionRemove   = "campaign.remove"
+)
+
+const (
+	defaultStorageNamespace = "krateo-system"
+
+	kindRoleBinding        = "RoleBinding"
+	kindClusterRoleBinding = "ClusterRoleBinding"
+
+	// rbacGroup is the API group of the acted-on RBAC bindings, stamped as
+	// k8s.resource.group on revocation audit events.
+	rbacGroup   = rbacv1.GroupName
+	rbacVersion = "v1"
+
+	// tracerName is the instrumentation scope for the reconcile spans that
+	// make TraceId/SpanId valid at each audit emit site.
+	tracerName = "github.com/krateo-platformops/access-review/internal/controllers/campaign"
+)
+
+// Setup adds a controller that reconciles AccessReviewCampaign managed resources.
+func Setup(mgr ctrl.Manager, o option.SetupOptions) error {
+	name := reconciler.ControllerName(campaignv1alpha1.AccessReviewCampaignGroupKind)
+
+	log := o.Controller.Logger.WithValues("controller", name)
+
+	rebind, err := newRebindPolicy(o.RebindableClusterRoles, o.RebindableRoles)
+	if err != nil {
+		return err
+	}
+
+	recorder, err := eventrecorder.Create(context.Background(), mgr.GetConfig(), name, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create event recorder: %w", err)
+	}
+
+	r := reconciler.NewReconciler(mgr,
+		resource.ManagedKind(campaignv1alpha1.AccessReviewCampaignGroupVersionKind),
+		reconciler.WithExternalConnecter(&connector{
+			kube:     mgr.GetClient(),
+			log:      log,
+			rec:      plumbingevent.NewAPIRecorder(recorder),
+			audit:    o.Audit,
+			excluded: o.Excluded,
+			nsReader: mgr.GetAPIReader(),
+			rebind:   rebind,
+		}),
+		reconciler.WithPollInterval(o.Controller.PollInterval),
+		reconciler.WithLogger(log),
+		reconciler.WithRecorder(plumbingevent.NewAPIRecorder(recorder)),
+		reconciler.WithTimeout(o.Controller.Timeout),
+	)
+
+	return ctrl.NewControllerManagedBy(mgr).
+		Named(name).
+		WithOptions(o.Controller.ForControllerRuntime()).
+		For(&campaignv1alpha1.AccessReviewCampaign{}).
+		Complete(ratelimiter.New(name, r, o.Controller.GlobalRateLimiter))
+}
+
+type connector struct {
+	kube     client.Client
+	log      logging.Logger
+	rec      plumbingevent.Recorder
+	audit    *audit.Emitter
+	excluded *auditing.Excluded
+	nsReader client.Reader
+	rebind   rebindPolicy
+}
+
+func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconciler.ExternalClient, error) {
+	cr, ok := mg.(*campaignv1alpha1.AccessReviewCampaign)
+	if !ok {
+		return nil, errNotCampaign
+	}
+
+	return &external{
+		kube:     c.kube,
+		log:      c.log.WithValues("campaign", cr.Name),
+		rec:      c.rec,
+		audit:    c.audit,
+		excluded: c.excluded,
+		nsReader: c.nsReader,
+		tracer:   otel.Tracer(tracerName),
+		now:      time.Now,
+		rebind:   c.rebind,
+	}, nil
+}
+
+// An external drives a campaign through its state machine:
+// Open (snapshot the grants-in-scope) → InReview (apply reviewer
+// decisions; revoke = delete the RoleBinding grant) → Closed (emit the
+// evidence report).
+type external struct {
+	kube  client.Client
+	log   logging.Logger
+	rec   plumbingevent.Recorder
+	audit *audit.Emitter
+	// excluded counts what the excluded-writes predicate keeps out of the trail.
+	excluded *auditing.Excluded
+	// nsReader reads Namespaces from the apiserver (uncached) for the
+	// records' preview key.
+	nsReader client.Reader
+	// previews memoizes the preview label per namespace for this reconcile.
+	previews map[string]audit.Preview
+	tracer   trace.Tracer
+	now      func() time.Time
+	// rebind: the roles the controller may bind, i.e. the bindings it may
+	// update (see revoke.go). The zero value allows none.
+	rebind rebindPolicy
+}
+
+// span starts a reconcile span so that trace.SpanContextFromContext(ctx) is
+// valid at the audit emit sites: the Logs SDK stamps the record's
+// TraceId/SpanId from it, joining the audit row to its trace in otel_logs.
+// When OTel tracing is disabled otel.Tracer returns a no-op tracer
+// and the span carries no SpanContext, so this is a zero-cost no-op. A nil
+// tracer (unit tests construct external{} directly) is handled by falling
+// back to the global tracer.
+func (e *external) span(ctx context.Context, name string) (context.Context, trace.Span) {
+	tr := e.tracer
+	if tr == nil {
+		tr = otel.Tracer(tracerName)
+	}
+	return tr.Start(ctx, name)
+}
+
+func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler.ExternalObservation, error) {
+	cr, ok := mg.(*campaignv1alpha1.AccessReviewCampaign)
+	if !ok {
+		return reconciler.ExternalObservation{}, errNotCampaign
+	}
+
+	// Being deleted: Delete has one thing to do, record the snapshot and
+	// evidence it keeps, once. Until it has (status.removalRecordedAt), the
+	// external state is reported as existing so that the runtime calls
+	// Delete; after, as gone, so that the finalizer comes off. Nothing is
+	// counted: a deletion is not an unchanged reconcile.
+	if meta.WasDeleted(cr) {
+		cr.SetConditions(commonv1.Deleting())
+		return reconciler.ExternalObservation{
+			ResourceExists:   cr.Status.RemovalRecordedAt == nil,
+			ResourceUpToDate: true,
+		}, nil
+	}
+
+	snapCM, grants, err := e.getSnapshot(ctx, cr)
+	if err != nil {
+		return reconciler.ExternalObservation{}, err
+	}
+	if snapCM == nil {
+		cr.Status.Phase = campaignv1alpha1.PhaseOpen
+		cr.SetConditions(commonv1.Unavailable().WithMessage("campaign open: snapshot of grants-in-scope pending"))
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: false,
+			Diff:             "grants-in-scope snapshot not yet taken",
+		}, nil
+	}
+
+	cr.Status.SnapshotRef = &campaignv1alpha1.ObjectRef{Namespace: snapCM.Namespace, Name: snapCM.Name}
+	cr.Status.SnapshotAt = ptr.To(snapCM.CreationTimestamp)
+
+	decisions := decisionsByID(cr)
+	total := len(grants)
+	decided, approved, revoked := 0, 0, 0
+	for _, g := range grants {
+		d, ok := decisions[g.ID]
+		if !ok {
+			continue
+		}
+		decided++
+		switch d.Decision {
+		case campaignv1alpha1.DecisionApprove:
+			approved++
+		case campaignv1alpha1.DecisionRevoke:
+			revoked++
+		}
+	}
+	cr.Status.TotalGrants = ptr.To(total)
+	cr.Status.Decided = ptr.To(decided)
+	cr.Status.Approved = ptr.To(approved)
+	cr.Status.Revoked = ptr.To(revoked)
+	cr.Status.Pending = ptr.To(total - decided)
+
+	evCM, err := e.getEvidence(ctx, cr)
+	if err != nil {
+		return reconciler.ExternalObservation{}, err
+	}
+	if evCM != nil {
+		ev, err := report.UnmarshalEvidence([]byte(evCM.Data[report.EvidenceKey]))
+		if err != nil {
+			return reconciler.ExternalObservation{}, fmt.Errorf("cannot parse evidence configmap %s/%s: %w", evCM.Namespace, evCM.Name, err)
+		}
+		cr.Status.Phase = campaignv1alpha1.PhaseClosed
+		cr.Status.EvidenceRef = &campaignv1alpha1.ObjectRef{Namespace: evCM.Namespace, Name: evCM.Name}
+		cr.Status.ClosedAt = ptr.To(evCM.CreationTimestamp)
+		cr.Status.EvidenceSHA256 = evCM.Annotations[report.ChecksumAnnotation]
+		cr.Status.ManualActions = manualActionsOf(ev)
+		cr.SetConditions(commonv1.Available().WithMessage("campaign closed: evidence report emitted" + manualSuffix(len(cr.Status.ManualActions))))
+		e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: true,
+		}, nil
+	}
+
+	cr.Status.Phase = campaignv1alpha1.PhaseInReview
+	expired := e.expired(cr)
+
+	plan := e.planRevocations(ctx, cr, grants, decisions, expired)
+	cr.Status.ManualActions = plan.manualActions()
+	manual := manualSuffix(len(cr.Status.ManualActions))
+
+	// A binding that cannot be read must not keep the others from being
+	// revoked: report a diff so that Update runs, applies what it can and
+	// returns the aggregated errors.
+	if len(plan.errs) > 0 {
+		msg := fmt.Sprintf("in review: %d binding(s) could not be read: %v", len(plan.errs), errors.Join(plan.errs...))
+		cr.SetConditions(commonv1.Unavailable().WithMessage(msg + manual))
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: false,
+			Diff:             msg,
+		}, nil
+	}
+
+	pendingRevokes := plan.pending()
+	if pendingRevokes > 0 {
+		cr.SetConditions(commonv1.Unavailable().WithMessage(
+			fmt.Sprintf("in review: %d revocation(s) to apply", pendingRevokes) + manual))
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: false,
+			Diff:             fmt.Sprintf("%d revocation(s) pending application", pendingRevokes),
+		}, nil
+	}
+
+	if decided == total || expired {
+		cr.SetConditions(commonv1.Unavailable().WithMessage("review complete: evidence report pending" + manual))
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: false,
+			Diff:             "evidence report not yet emitted",
+		}, nil
+	}
+
+	cr.SetConditions(commonv1.Available().WithMessage(
+		fmt.Sprintf("in review: %d of %d grant(s) awaiting a decision", total-decided, total) + manual))
+	e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
+	return reconciler.ExternalObservation{
+		ResourceExists:   true,
+		ResourceUpToDate: true,
+	}, nil
+}
+
+// Create has nothing to do: the campaign external state (snapshot,
+// revocations, evidence) is driven by Update. Observe always reports the
+// external state as existing, so Create is never called.
+func (e *external) Create(ctx context.Context, mg resource.Managed) error {
+	return nil
+}
+
+// Update performs the next campaign step: take the snapshot of the
+// grants-in-scope, apply the pending revocations (revoke = delete the
+// RoleBinding grant) and, once every grant is decided or the deadline
+// expired, emit the evidence report.
+//
+// Every revocation is attempted, whatever happened to the others, and the
+// errors are aggregated. Revocations the controller may not apply (see
+// revoke.go) are listed in status.manualActions and do not hold the
+// campaign; any other error does, so the campaign is retried rather than
+// closed with evidence that records a live grant as revoked.
+func (e *external) Update(ctx context.Context, mg resource.Managed) error {
+	cr, ok := mg.(*campaignv1alpha1.AccessReviewCampaign)
+	if !ok {
+		return errNotCampaign
+	}
+
+	snapCM, grants, err := e.getSnapshot(ctx, cr)
+	if err != nil {
+		return err
+	}
+	if snapCM == nil {
+		return e.takeSnapshot(ctx, cr)
+	}
+
+	decisions := decisionsByID(cr)
+	expired := e.expired(cr)
+
+	// Apply the pending revocations.
+	plan := e.planRevocations(ctx, cr, grants, decisions, expired)
+	err = e.applyRevocations(ctx, cr, plan, decisions)
+	e.excluded.Add(ctx, auditActionRevoke, auditing.ReasonAlreadyApplied, plan.alreadyApplied)
+	cr.Status.ManualActions = plan.manualActions()
+	if err != nil {
+		return err
+	}
+
+	// Close the campaign once every grant is decided or the deadline expired.
+	allDecided := true
+	for _, g := range grants {
+		if _, ok := decisions[g.ID]; !ok {
+			allDecided = false
+			break
+		}
+	}
+	if allDecided || expired {
+		return e.emitEvidence(ctx, cr, grants, decisions, expired, plan)
+	}
+	return nil
+}
+
+// manualSuffix is appended to the condition messages when revocations are
+// left to a human.
+func manualSuffix(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d revocation(s) need manual action (status.manualActions)", n)
+}
+
+// manualActionsOf lists the revocations an evidence report records as left
+// to a human.
+func manualActionsOf(ev *report.Evidence) []campaignv1alpha1.ManualAction {
+	var out []campaignv1alpha1.ManualAction
+	for _, g := range ev.Grants {
+		if g.Outcome == report.OutcomeManualActionRequired {
+			out = append(out, manualAction(g.GrantRecord, g.RoleRef.Kind, g.RoleRef.Name, g.ManualActionReason))
+		}
+	}
+	return out
+}
+
+// Delete is called when the AccessReviewCampaign CR itself is deleted: the
+// snapshot and the evidence report are kept for audit, nothing is touched.
+//
+// That is a deletion the controller declines. Each kept ConfigMap is recorded
+// as one: verb delete, outcome denied, denial_reason kept_resource_policy. A
+// ConfigMap that does not exist is not kept, so it is not recorded. Both are
+// read before anything is recorded: if either read fails, nothing is recorded
+// and the error makes the runtime retry, so a retry cannot record one twice.
+// Once recorded, status.removalRecordedAt is set (the runtime writes status
+// after Delete) and the next Observe lets the finalizer go: exactly one
+// record per kept ConfigMap.
+func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
+	cr, ok := mg.(*campaignv1alpha1.AccessReviewCampaign)
+	if !ok {
+		return errNotCampaign
+	}
+	if cr.Status.RemovalRecordedAt != nil {
+		return nil // already recorded
+	}
+	ctx, sp := e.span(ctx, "campaign.remove")
+	defer sp.End()
+
+	var kept []*corev1.ConfigMap
+	for _, name := range []string{snapshotName(cr), evidenceName(cr)} {
+		cm := &corev1.ConfigMap{}
+		err := e.kube.Get(ctx, types.NamespacedName{Namespace: storageNamespace(cr), Name: name}, cm)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("cannot read the %s configmap kept on removal: %w", name, err)
+		}
+		kept = append(kept, cm)
+	}
+
+	e.log.Info("AccessReviewCampaign removed, snapshot and evidence kept for audit", "campaign", cr.Name)
+	e.rec.Event(cr, plumbingevent.Normal(reasonCampaignRemoved, actionCloseCampaign,
+		fmt.Sprintf("campaign %q removed, snapshot and evidence report kept for audit", cr.Name)))
+	for _, cm := range kept {
+		e.emitKept(ctx, cr, cm)
+	}
+	cr.Status.RemovalRecordedAt = ptr.To(metav1.NewTime(e.now()))
+	return nil
+}
+
+func storageNamespace(cr *campaignv1alpha1.AccessReviewCampaign) string {
+	if cr.Spec.StorageNamespace != "" {
+		return cr.Spec.StorageNamespace
+	}
+	return defaultStorageNamespace
+}
+
+func snapshotName(cr *campaignv1alpha1.AccessReviewCampaign) string {
+	return cr.Name + "-snapshot"
+}
+
+func evidenceName(cr *campaignv1alpha1.AccessReviewCampaign) string {
+	return cr.Name + "-evidence"
+}
+
+func (e *external) getSnapshot(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) (*corev1.ConfigMap, []report.GrantRecord, error) {
+	cm := &corev1.ConfigMap{}
+	err := e.kube.Get(ctx, types.NamespacedName{Namespace: storageNamespace(cr), Name: snapshotName(cr)}, cm)
+	if apierrors.IsNotFound(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot get snapshot configmap: %w", err)
+	}
+	grants, err := report.UnmarshalGrants([]byte(cm.Data[report.SnapshotKey]))
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot parse snapshot configmap %s/%s: %w", cm.Namespace, cm.Name, err)
+	}
+	return cm, grants, nil
+}
+
+func (e *external) getEvidence(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) (*corev1.ConfigMap, error) {
+	cm := &corev1.ConfigMap{}
+	err := e.kube.Get(ctx, types.NamespacedName{Namespace: storageNamespace(cr), Name: evidenceName(cr)}, cm)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot get evidence configmap: %w", err)
+	}
+	return cm, nil
+}
+
+func (e *external) expired(cr *campaignv1alpha1.AccessReviewCampaign) bool {
+	return cr.Spec.Deadline != nil && e.now().After(cr.Spec.Deadline.Time)
+}
+
+// decisionsByID indexes the recorded decisions by grant id (the last
+// recorded decision for a grant wins).
+func decisionsByID(cr *campaignv1alpha1.AccessReviewCampaign) map[string]campaignv1alpha1.ReviewDecision {
+	out := make(map[string]campaignv1alpha1.ReviewDecision, len(cr.Spec.Decisions))
+	for _, d := range cr.Spec.Decisions {
+		out[d.GrantID] = d
+	}
+	return out
+}
+
+// wantRevoke returns true when the grant must be revoked: either an
+// explicit Revoke decision, or no decision at all past the deadline with
+// onExpiry=Revoke.
+func wantRevoke(cr *campaignv1alpha1.AccessReviewCampaign, decisions map[string]campaignv1alpha1.ReviewDecision, g report.GrantRecord, expired bool) bool {
+	if d, ok := decisions[g.ID]; ok {
+		return d.Decision == campaignv1alpha1.DecisionRevoke
+	}
+	return expired && cr.Spec.OnExpiry == campaignv1alpha1.ExpiryRevoke
+}
+
+// takeSnapshot lists the grants-in-scope (RoleBinding and, optionally,
+// ClusterRoleBinding subjects), assigns a reviewer to each grant and
+// persists the snapshot as an immutable ConfigMap.
+func (e *external) takeSnapshot(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) error {
+	grants, err := e.listGrants(ctx, cr)
+	if err != nil {
+		return err
+	}
+	assignReviewers(cr.Spec.Reviewers, grants)
+
+	payload, err := report.MarshalGrants(grants)
+	if err != nil {
+		return fmt.Errorf("cannot serialize snapshot: %w", err)
+	}
+
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: storageNamespace(cr),
+			Name:      snapshotName(cr),
+			Labels: map[string]string{
+				report.CampaignLabel: cr.Name,
+			},
+		},
+		Immutable: ptr.To(true),
+		Data: map[string]string{
+			report.SnapshotKey: string(payload),
+		},
+	}
+	ctx, sp := e.span(ctx, "campaign.snapshot")
+	defer sp.End()
+
+	sum := contentSHA256(cm) // what is sent, before the apiserver touches the object
+	if err := e.kube.Create(ctx, cm); err != nil {
+		outcome, status := writeOutcome(err)
+		e.emitConfigMap(ctx, cr, cm, auditActionSnapshot, verbCreate, outcome, status, bodySnapshotFailed, sum)
+		return fmt.Errorf("cannot create snapshot configmap: %w", err)
+	}
+
+	e.log.Info("Snapshot taken", "grants", len(grants), "configmap", cm.Namespace+"/"+cm.Name)
+	e.rec.Event(cr, plumbingevent.Normal(reasonSnapshotTaken, actionSnapshotGrants,
+		fmt.Sprintf("snapshotted %d grant(s) in scope into ConfigMap %s/%s", len(grants), cm.Namespace, cm.Name)))
+
+	// System of record: trace-correlated OTLP audit event for the snapshot
+	// transition, emitted alongside the K8s Event and the immutable
+	// snapshot ConfigMap.
+	e.emitConfigMap(ctx, cr, cm, auditActionSnapshot, verbCreate, audit.OutcomeSuccess, 0, bodySnapshotRecorded, sum)
+	return nil
+}
+
+// listGrants builds one GrantRecord per (binding, subject) pair in scope.
+func (e *external) listGrants(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) ([]report.GrantRecord, error) {
+	scope := cr.Spec.Scope
+
+	kinds := scope.SubjectKinds
+	if len(kinds) == 0 {
+		kinds = []string{rbacv1.UserKind, rbacv1.GroupKind}
+	}
+	wanted := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		wanted[k] = true
+	}
+
+	listOpts := []client.ListOption{}
+	if scope.LabelSelector != nil {
+		selector, err := metav1.LabelSelectorAsSelector(scope.LabelSelector)
+		if err != nil {
+			return nil, fmt.Errorf("invalid scope label selector: %w", err)
+		}
+		listOpts = append(listOpts, client.MatchingLabelsSelector{Selector: selector})
+	}
+
+	out := []report.GrantRecord{}
+
+	namespaces := scope.Namespaces
+	if len(namespaces) == 0 {
+		namespaces = []string{""} // all namespaces
+	}
+	for _, ns := range namespaces {
+		opts := listOpts
+		if ns != "" {
+			opts = append(append([]client.ListOption{}, listOpts...), client.InNamespace(ns))
+		}
+		rbs := &rbacv1.RoleBindingList{}
+		if err := e.kube.List(ctx, rbs, opts...); err != nil {
+			return nil, fmt.Errorf("cannot list rolebindings: %w", err)
+		}
+		for i := range rbs.Items {
+			rb := &rbs.Items[i]
+			out = append(out, grantsOf(kindRoleBinding, rb.Namespace, rb.Name, rb.RoleRef, rb.Subjects, wanted)...)
+		}
+	}
+
+	if scope.IncludeClusterRoleBindings {
+		crbs := &rbacv1.ClusterRoleBindingList{}
+		if err := e.kube.List(ctx, crbs, listOpts...); err != nil {
+			return nil, fmt.Errorf("cannot list clusterrolebindings: %w", err)
+		}
+		for i := range crbs.Items {
+			crb := &crbs.Items[i]
+			out = append(out, grantsOf(kindClusterRoleBinding, "", crb.Name, crb.RoleRef, crb.Subjects, wanted)...)
+		}
+	}
+
+	return out, nil
+}
+
+func grantsOf(bindingKind, namespace, name string, roleRef rbacv1.RoleRef, subjects []rbacv1.Subject, wanted map[string]bool) []report.GrantRecord {
+	out := []report.GrantRecord{}
+	for _, s := range subjects {
+		if !wanted[s.Kind] {
+			continue
+		}
+		out = append(out, report.GrantRecord{
+			ID:          report.GrantID(bindingKind, namespace, name, s.Kind, s.Namespace, s.Name),
+			BindingKind: bindingKind,
+			Namespace:   namespace,
+			Name:        name,
+			RoleRef: report.RoleRef{
+				APIGroup: roleRef.APIGroup,
+				Kind:     roleRef.Kind,
+				Name:     roleRef.Name,
+			},
+			SubjectKind:      s.Kind,
+			SubjectName:      s.Name,
+			SubjectNamespace: s.Namespace,
+		})
+	}
+	return out
+}
+
+// assignReviewers distributes the grants deterministically (round-robin)
+// among the reviewers whose namespace restriction matches each grant.
+func assignReviewers(reviewers []campaignv1alpha1.ReviewerAssignment, grants []report.GrantRecord) {
+	sort.Slice(grants, func(i, j int) bool { return grants[i].ID < grants[j].ID })
+	for i := range grants {
+		grants[i].Reviewer = pickReviewer(reviewers, grants[i].Namespace, i)
+	}
+}
+
+func pickReviewer(reviewers []campaignv1alpha1.ReviewerAssignment, namespace string, idx int) string {
+	matches := []string{}
+	for _, r := range reviewers {
+		if len(r.Namespaces) == 0 || contains(r.Namespaces, namespace) {
+			matches = append(matches, r.Name)
+		}
+	}
+	if len(matches) == 0 {
+		// No reviewer matches the grant namespace: fall back to all.
+		for _, r := range reviewers {
+			matches = append(matches, r.Name)
+		}
+	}
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[idx%len(matches)]
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *external) getBindingSubjects(ctx context.Context, g report.GrantRecord) ([]rbacv1.Subject, client.Object, error) {
+	if g.BindingKind == kindClusterRoleBinding {
+		crb := &rbacv1.ClusterRoleBinding{}
+		err := e.kube.Get(ctx, types.NamespacedName{Name: g.Name}, crb)
+		if apierrors.IsNotFound(err) {
+			return nil, nil, nil
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("cannot get clusterrolebinding %s: %w", g.Name, err)
+		}
+		return crb.Subjects, crb, nil
+	}
+	rb := &rbacv1.RoleBinding{}
+	err := e.kube.Get(ctx, types.NamespacedName{Namespace: g.Namespace, Name: g.Name}, rb)
+	if apierrors.IsNotFound(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot get rolebinding %s/%s: %w", g.Namespace, g.Name, err)
+	}
+	return rb.Subjects, rb, nil
+}
+
+// bindingResource maps the binding Kind to its plural resource name for the
+// k8s.resource.resource attribute.
+func bindingResource(bindingKind string) string {
+	if bindingKind == kindClusterRoleBinding {
+		return "clusterrolebindings"
+	}
+	return "rolebindings"
+}
+
+// emitEvidence builds the audit-grade evidence report and persists it as
+// an immutable, checksummed ConfigMap; its creation closes the campaign.
+func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, plan *revocationPlan) error {
+	existing, err := e.getEvidence(ctx, cr)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		e.excluded.Add(ctx, auditActionEvidence, auditing.ReasonAlreadyApplied, 1)
+		return nil // already closed
+	}
+
+	ev := buildEvidence(cr, grants, decisions, expired, e.now(), plan.manualReasons())
+	payload, sha, err := ev.Marshal()
+	if err != nil {
+		return fmt.Errorf("cannot serialize evidence report: %w", err)
+	}
+
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: storageNamespace(cr),
+			Name:      evidenceName(cr),
+			Labels: map[string]string{
+				report.CampaignLabel: cr.Name,
+			},
+			Annotations: map[string]string{
+				report.ChecksumAnnotation: sha,
+			},
+		},
+		Immutable: ptr.To(true),
+		Data: map[string]string{
+			report.EvidenceKey: string(payload),
+		},
+	}
+	ctx, sp := e.span(ctx, "campaign.close")
+	defer sp.End()
+
+	sum := contentSHA256(cm) // what is sent, before the apiserver touches the object
+	if err := e.kube.Create(ctx, cm); err != nil {
+		outcome, status := writeOutcome(err)
+		e.emitConfigMap(ctx, cr, cm, auditActionEvidence, verbCreate, outcome, status, bodyEvidenceFailed, sum)
+		return fmt.Errorf("cannot create evidence configmap: %w", err)
+	}
+
+	e.log.Info("Evidence report emitted", "configmap", cm.Namespace+"/"+cm.Name, "sha256", sha)
+	e.rec.Event(cr, plumbingevent.Normal(reasonEvidenceEmitted, actionCloseCampaign,
+		fmt.Sprintf("evidence report emitted to ConfigMap %s/%s (sha256 %s)", cm.Namespace, cm.Name, sha)))
+	e.rec.Event(cr, plumbingevent.Normal(reasonCampaignClosed, actionCloseCampaign,
+		fmt.Sprintf("campaign closed: %d kept, %d revoked, %d expired-kept, %d expired-revoked, %d need manual action",
+			ev.Summary.Kept, ev.Summary.Revoked, ev.Summary.ExpiredKept, ev.Summary.ExpiredRevoked, ev.Summary.ManualActionRequired)))
+
+	// Revocations left to a human: one warning event each, emitted once (the
+	// evidence ConfigMap is created exactly once). The ones the controller
+	// declined itself (the role is not rebindable) also get one audit record
+	// each: verb update, outcome denied. A revocation the apiserver refused
+	// was already recorded, as the failed update it was.
+	denied := plan.deniedByPolicy()
+	for _, g := range ev.Grants {
+		if g.Outcome != report.OutcomeManualActionRequired {
+			continue
+		}
+		msg := fmt.Sprintf("grant %s (%s %q in %s %s/%s) not revoked, manual action required: %s",
+			g.ID, g.SubjectKind, g.SubjectName, g.BindingKind, g.Namespace, g.Name, g.ManualActionReason)
+		e.rec.Event(cr, plumbingevent.Warning(reasonRevocationNeedsManualAction, actionRevokeGrant, errors.New(msg)))
+		if b, ok := denied[g.ID]; ok {
+			e.emitRevoke(ctx, cr, b, g.GrantRecord, verbUpdate, audit.OutcomeDenied, 0, bodyRevokeDenied)
+		}
+	}
+
+	// System of record: trace-correlated OTLP audit event for the evidence
+	// report, which closes the campaign. The checksummed evidence
+	// ConfigMap is kept as-is; the audit stream is emitted alongside it.
+	e.emitConfigMap(ctx, cr, cm, auditActionEvidence, verbCreate, audit.OutcomeSuccess, 0, bodyEvidenceRecorded, sum)
+	return nil
+}
+
+// buildEvidence computes the final outcome of every grant of the snapshot.
+// manual maps the grant id of each revocation left to a human to its reason.
+func buildEvidence(cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, now time.Time, manual map[string]string) *report.Evidence {
+	reviewers := make([]string, 0, len(cr.Spec.Reviewers))
+	for _, r := range cr.Spec.Reviewers {
+		reviewers = append(reviewers, r.Name)
+	}
+
+	ev := &report.Evidence{
+		Campaign:    cr.Name,
+		Title:       cr.Spec.Title,
+		Description: cr.Spec.Description,
+		Reviewers:   reviewers,
+		OnExpiry:    cr.Spec.OnExpiry,
+		ClosedAt:    now.UTC().Format(time.RFC3339),
+	}
+	if ev.OnExpiry == "" {
+		ev.OnExpiry = campaignv1alpha1.ExpiryKeep
+	}
+	if cr.Status.SnapshotAt != nil {
+		ev.SnapshotAt = cr.Status.SnapshotAt.UTC().Format(time.RFC3339)
+	}
+	if cr.Spec.Deadline != nil {
+		ev.Deadline = cr.Spec.Deadline.UTC().Format(time.RFC3339)
+	}
+
+	ev.Summary.TotalGrants = len(grants)
+	for _, g := range grants {
+		item := report.EvidenceGrant{GrantRecord: g}
+		if d, ok := decisions[g.ID]; ok {
+			item.Decision = d.Decision
+			item.ReviewedBy = d.ReviewedBy
+			item.Comment = d.Comment
+			if d.ReviewedAt != nil {
+				item.ReviewedAt = d.ReviewedAt.UTC().Format(time.RFC3339)
+			}
+			if d.Decision == campaignv1alpha1.DecisionRevoke {
+				item.Outcome = report.OutcomeRevoked
+			} else {
+				item.Outcome = report.OutcomeKept
+			}
+		} else if expired && cr.Spec.OnExpiry == campaignv1alpha1.ExpiryRevoke {
+			item.Decision = campaignv1alpha1.DecisionRevoke
+			item.ReviewedBy = campaignv1alpha1.SystemReviewer
+			item.Outcome = report.OutcomeExpiredRevoked
+		} else {
+			item.Outcome = report.OutcomeExpiredKept
+		}
+		if reason, ok := manual[g.ID]; ok && item.Decision == campaignv1alpha1.DecisionRevoke {
+			item.Outcome = report.OutcomeManualActionRequired
+			item.ManualActionReason = reason
+		}
+
+		switch item.Outcome {
+		case report.OutcomeKept:
+			ev.Summary.Kept++
+		case report.OutcomeRevoked:
+			ev.Summary.Revoked++
+		case report.OutcomeExpiredKept:
+			ev.Summary.ExpiredKept++
+		case report.OutcomeExpiredRevoked:
+			ev.Summary.ExpiredRevoked++
+		case report.OutcomeManualActionRequired:
+			ev.Summary.ManualActionRequired++
+		}
+		ev.Grants = append(ev.Grants, item)
+	}
+	return ev
+}

@@ -1,0 +1,22 @@
+apiVersion: v2
+name: access-review
+description: |
+  Krateo access-review campaigns: AccessReviewCampaign CRD + controller.
+  The controller snapshots the grants-in-scope (RoleBinding/ClusterRoleBinding
+  subjects, including group memberships), collects reviewer decisions,
+  applies revocations (revoke = delete the RoleBinding grant) and emits an
+  audit-grade evidence report.
+type: application
+# Both stamped from the release tag (release-tag.yaml): never hand-maintained. The installer's
+# pin gate resolves appVersion to a git tag, so a fixed value would pin every release to it.
+version: CHART_VERSION
+appVersion: "CHART_VERSION"
+keywords:
+  - krateo
+  - access-review
+  - rbac
+home: https://github.com/krateo-platformops/access-review
+# Where this chart's appVersion is tagged. The installer's pin gate resolves a pin by matching
+# appVersion against tags in these repos; without it the pin is unresolvable and refused.
+sources:
+  - https://github.com/krateo-platformops/access-review

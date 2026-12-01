@@ -1,0 +1,23 @@
+apiVersion: v2
+name: access-review-crds
+description: Krateo access-review CRD (AccessReviewCampaign)
+type: application
+
+# Dedicated CRD chart, the platform convention every CRD-owning component follows (authn-crds,
+# snowplow-crds, frontend-crds, alert-provider-crds, ...): the CRD ships from templates/, so a
+# release UPGRADES it (Helm installs a chart's crds/ directory once and never upgrades it), and its
+# lifecycle is decoupled from the controller chart (access-review), which no longer ships it.
+#
+# Versioned with the SAME release tag as the main chart: release-tag.yaml substitutes the
+# CHART_VERSION placeholder with the git tag, so one repo tag publishes both charts. No appVersion:
+# the chart ships no image (the installer's pin-CI gate treats a chart without one as CRD-only).
+version: CHART_VERSION
+
+keywords:
+  - krateo
+  - access-review
+  - rbac
+  - crd
+home: https://github.com/krateo-platformops/access-review
+sources:
+  - https://github.com/krateo-platformops/access-review

@@ -1,0 +1,32 @@
+apiVersion: accessreview.krateo.io/v1alpha1
+kind: AccessReviewCampaign
+metadata:
+  name: quarterly-review
+spec:
+  title: Quarterly access review
+  description: Re-certification of every grant in the tenant namespaces.
+  scope:
+    namespaces:
+      - tenant-a
+      - tenant-b
+    includeClusterRoleBindings: true
+    # subjectKinds defaults to [User, Group]: group memberships granted
+    # through RBAC are reviewed too.
+  reviewers:
+    - name: alpha.owner
+      namespaces: [tenant-a]
+    - name: beta.owner
+      namespaces: [tenant-b]
+    - name: platform.admin # unrestricted: also reviews cluster-scoped grants
+  deadline: "2026-09-30T23:59:59Z"
+  onExpiry: Keep # undecided grants are kept (recorded as ExpiredKept)
+  storageNamespace: krateo-system
+  # Decisions are appended by the reviewer UI (snowplow RESTAction patching
+  # this CR); the controller applies them: Revoke deletes the grant.
+  decisions: []
+  # decisions:
+  #   - grantID: 1a2b3c4d5e6f7a8b
+  #     decision: Revoke
+  #     reviewedBy: alpha.owner
+  #     reviewedAt: "2026-09-10T10:00:00Z"
+  #     comment: user changed team, grant no longer needed
