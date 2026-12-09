@@ -98,8 +98,7 @@ spec:
                              + (if ((.json.namespaces // []) | length) > 0 then { namespaces: .json.namespaces } else {} end)),
                      reviewers: [ (.json.reviewers // [])[] | { name: . } ],
                      onExpiry: (.json.onExpiry // "Keep"),
-                     storageNamespace: {{ .Values.portal.storageNamespace | toJson }},
-                     decisions: [] }
+                     storageNamespace: {{ .Values.portal.storageNamespace | toJson }} }
                    + (if (.json.deadline // "") != "" then { deadline: .json.deadline } else {} end) }
   resourcesRefs:
     items:

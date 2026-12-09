@@ -39,6 +39,9 @@ func newRevokeFixture(t *testing.T, funcs *interceptor.Funcs) *external {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := campaignv1alpha1.SchemeBuilder.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 	user := func(n string) rbacv1.Subject { return rbacv1.Subject{Kind: rbacv1.UserKind, Name: n} }
 	rb := func(name, role string, subs ...rbacv1.Subject) *rbacv1.RoleBinding {
 		return &rbacv1.RoleBinding{

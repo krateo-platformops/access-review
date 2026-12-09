@@ -153,8 +153,10 @@ type AccessReviewCampaignSpec struct {
 	// +optional
 	StorageNamespace string `json:"storageNamespace,omitempty"`
 
-	// Decisions: the reviewer decisions collected so far, appended by the
-	// portal. The controller applies them (Revoke deletes the grant).
+	// Decisions: reviewer decisions written into the campaign itself. The portal does not use this field: it
+	// creates one AccessReviewDecision per decision, which cannot lose a concurrent one and is attested by
+	// admission. Decisions here are applied as written (whoever may patch a campaign may write them), and an
+	// AccessReviewDecision for the same grant takes precedence.
 	// +optional
 	Decisions []ReviewDecision `json:"decisions,omitempty"`
 }
@@ -268,6 +270,11 @@ type AccessReviewCampaignStatus struct {
 	// once rather than on every poll.
 	// +optional
 	RefusedRevocations []string `json:"refusedRevocations,omitempty"`
+
+	// IgnoredDecisions: decisions the controller read and did not apply, each as "<name>: <reason>" (a grant
+	// that is not in the snapshot, or a reviewer who is not the one assigned to the grant). Capped at 50.
+	// +optional
+	IgnoredDecisions []string `json:"ignoredDecisions,omitempty"`
 
 	// RemovalRecordedAt: when the controller, on the deletion of this
 	// campaign, recorded the snapshot and evidence it keeps. Once it is set

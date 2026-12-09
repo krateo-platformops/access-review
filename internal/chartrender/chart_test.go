@@ -151,8 +151,8 @@ func TestEmptyListRendersNoBindAtAll(t *testing.T) {
 		t.Fatalf("env = %q, want empty", env)
 	}
 	// The rest of the controller ClusterRole is unchanged.
-	if n := len(controllerClusterRole(t, o).Rules); n != 6 {
-		t.Fatalf("controller ClusterRole has %d rules, want 6", n)
+	if n := len(controllerClusterRole(t, o).Rules); n != 7 {
+		t.Fatalf("controller ClusterRole has %d rules, want 7", n)
 	}
 }
 

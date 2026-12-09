@@ -3,18 +3,18 @@
 The grants of one campaign: the ones still waiting for a decision (each with Approve and Revoke while the
 campaign is InReview) and the ones already decided.
 
-A DECISION IS ONE WRITE: a merge PATCH of {"spec":{"decisions":[...]}} on the campaign, sent with the signed-in
-person's own credential and Content-Type application/merge-patch+json. The decisions already on the campaign
-ride in the `existing` cell (a merge patch replaces an array, so they are sent back with the new one).
+A DECISION IS ONE WRITE: a POST that creates an AccessReviewDecision named <campaign>-<grantID>, sent with the
+signed-in person's own credential. Two reviewers deciding at once create two objects, so neither overwrites the
+other, and a second decision on the same grant is refused as already existing.
 
-THE TARGET. Both actions name ONE static ref whose name is a sentinel that is never a campaign
-(`select-a-campaign`): a PATCH with no name must be impossible from here. The row's own `campaignName` cell
-replaces it through payloadToOverride metadata.name, which the action fabric writes into the /call URL. A
-campaign is cluster-scoped, so the ref carries no namespace.
+THE TARGET. A create has no existing object to name: a decision is cluster-scoped, so the ref carries no
+namespace, and the name is built from the row (metadata.name = campaign + "-" + grant id), which admission
+checks.
 
-WHO. reviewedBy is the username snowplow injects for a widget that declares identityContext [username]. It is
-read server-side, but it travels through the browser in the PATCH body, so it is a label, not proof: the
-apiserver's audit record of the write names the real caller, and that is the record to rely on.
+WHO. reviewedBy is the username snowplow injects for a widget that declares identityContext [username]. It
+travels through the browser, so the page does not rely on it: admission rejects a decision whose reviewedBy
+is not the authenticated requester, and the controller applies it only if that requester is the reviewer
+assigned to the grant. The Approve and Revoke buttons are therefore shown only to the assigned reviewer.
 */}}
 {{- range $kind := list "pending" "decided" }}
 ---
@@ -68,44 +68,36 @@ spec:
         visibleWhenKey: canDecide
     actions:
       rest:
-        - id: approve
+{{- range $verb := list "approve" "revoke" }}
+        - id: {{ $verb }}
           type: rest
           resourceRefId: decide-grant
           headers:
-            - 'Content-Type: application/merge-patch+json'
+            - 'Content-Type: application/json'
+          payload:
+            apiVersion: accessreview.krateo.io/v1alpha1
+            kind: AccessReviewDecision
           payloadToOverride:
             - name: metadata.name
-              value: '${ .json.campaignName }'
-            - name: spec.decisions
-              value: >-
-                ${ ((.json.existing | fromjson) + [ { grantID: .json.grantId, decision: "Approve", reviewedBy: .json.me, reviewedAt: (now | todate) } ]) }
+              value: '${ .json.campaignName + "-" + .json.grantId }'
+            - name: spec
+              value: '${ { campaign: .json.campaignName, grantID: .json.grantId, decision: "{{ if eq $verb "approve" }}Approve{{ else }}Revoke{{ end }}", reviewedBy: .json.me } }'
           confirmation:
+{{- if eq $verb "approve" }}
             title: Keep this grant?
-            message: Approving records that this person still needs this access. Nothing changes in the cluster. Your name is recorded as the reviewer.
+            message: Approving records that this person still needs this access. Nothing changes in the cluster. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
             okLabel: Approve
           successMessage: Grant approved
-          errorMessage: '${ .response.message // "The decision was not recorded." }'
-          loading:
-            display: true
-        - id: revoke
-          type: rest
-          resourceRefId: decide-grant
-          headers:
-            - 'Content-Type: application/merge-patch+json'
-          payloadToOverride:
-            - name: metadata.name
-              value: '${ .json.campaignName }'
-            - name: spec.decisions
-              value: >-
-                ${ ((.json.existing | fromjson) + [ { grantID: .json.grantId, decision: "Revoke", reviewedBy: .json.me, reviewedAt: (now | todate) } ]) }
-          confirmation:
+{{- else }}
             title: Revoke this grant?
-            message: The person loses this access. Krateo removes them from the role binding within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer.
+            message: The person loses this access. Krateo removes them from the role binding within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
             okLabel: Revoke
           successMessage: Revoke recorded. It is applied within a few minutes.
-          errorMessage: '${ .response.message // "The decision was not recorded." }'
+{{- end }}
+          errorMessage: '${ if (.response.reason // "") == "AlreadyExists" then "This grant already has a decision." else (.response.message // "The decision was not recorded.") end }'
           loading:
             display: true
+{{- end }}
 {{- end }}
   widgetDataTemplate:
     - forPath: dataSource
@@ -125,7 +117,6 @@ spec:
                cell("canDecide"; .canDecide),
                cell("grantId"; .grantId),
                cell("me"; .me),
-               cell("existing"; .existing),
                cell("campaignName"; .campaignName)
 {{- end }}
            ] ] }
@@ -134,9 +125,8 @@ spec:
     items:
       - id: decide-grant
         apiVersion: accessreview.krateo.io/v1alpha1
-        resource: accessreviewcampaigns
-        name: select-a-campaign
-        verb: PATCH
+        resource: accessreviewdecisions
+        verb: POST
 {{- end }}
 {{- end }}
 {{- end }}

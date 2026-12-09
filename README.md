@@ -18,7 +18,7 @@ Open ──snapshot──▶ InReview ──all decided / deadline──▶ Clos
    (`<campaign>-snapshot`, key `grants.json`) and each grant gets a stable
    id and a deterministically assigned reviewer.
 2. **InReview** — reviewers record `Approve`/`Revoke` decisions through the
-   portal (a snowplow RESTAction appends to `spec.decisions`). The
+   portal (one `AccessReviewDecision` object per decision, see below). The
    controller applies them: **revoke = delete the RoleBinding grant** (the
    subject is removed from the binding; the binding itself is deleted once
    it holds no more subjects). Every action emits a Kubernetes event.
@@ -127,8 +127,8 @@ the cluster, so it is off by default):
   **Start review** form (namespaces, cluster-wide bindings, who to review, reviewers, deadline, what happens
   to grants nobody decided). The form creates the `AccessReviewCampaign` as the signed-in person.
 - `/access-reviews/<campaign>`: the grants of the snapshot, waiting ones with **Approve** and **Revoke**
-  (each asks for confirmation) while the campaign is `InReview`, then the decided ones. A decision is one merge
-  PATCH of `spec.decisions`, sent as the signed-in person; the controller applies a revoke on its next poll.
+  (each asks for confirmation) while the campaign is `InReview`, then the decided ones. A decision is one new
+  `AccessReviewDecision`, created as the signed-in person; the controller applies a revoke on its next poll.
 
 Everything the page does is done **as the signed-in person**, so that person needs the verbs. `rbac.admin`
 (on by default, also without the portal) grants them to `rbac.admin.groups` (default `admins`) and nobody
@@ -136,7 +136,7 @@ else:
 
 | renders | grants |
 |---|---|
-| ClusterRole `access-review-campaign-admin` + binding | `create`, `get`, `list`, `watch`, `patch` on `accessreviewcampaigns`. No `update`, no `delete`, no status. |
+| ClusterRole `access-review-campaign-admin` + binding | `create`, `get`, `list`, `watch` on `accessreviewcampaigns` and on `accessreviewdecisions`. No `patch`, no `update`, no `delete`, no status: a decision is not written into the campaign, and is never changed. |
 | Role `access-review-report-reader` + binding, in `portal.storageNamespace` (default `krateo-system`, must exist at install) | `get` on `configmaps` (no list, no watch): the snapshot and evidence ConfigMaps, whose names are `<campaign>-snapshot` and `<campaign>-evidence`. |
 | Role `access-review-page-reader` + binding, with the portal on | `get` on each of the page's widgets and RESTActions by name, and `list` on `flexes` for the sidebar. |
 
@@ -144,14 +144,31 @@ The grants are cluster-scoped, so list platform administrator groups only: `syst
 empty name fail the render, and a tenant group is never bound. `rbac.admin.enabled=false` renders none of it.
 The Start review form creates every campaign with `storageNamespace: <portal.storageNamespace>`.
 
-Two properties of the write path to know:
+### Decisions: one object each, attested by admission
 
-- **A decision is an array write.** A merge patch replaces `spec.decisions`, so each decision sends the existing
-  ones back with its own appended. Two reviewers deciding in the same moment can lose one decision (the later
-  write wins); the lost one shows up as a grant still waiting.
-- **`reviewedBy` is a label, not proof.** The page fills it with the username snowplow injects, but it travels
-  through the browser. The apiserver's audit record of the `spec.decisions` write names the real caller; rely on
-  that.
+A decision is an `AccessReviewDecision` (cluster-scoped, create-only for administrators), not an element of an
+array on the campaign. Two reviewers deciding at the same moment create two objects, so neither can overwrite
+the other (a merge patch of `spec.decisions` replaces the array, and snowplow's actions cannot send a JSON
+Patch: the body of a form or table action is always an object). Its name is `<campaign>-<grantID>`, so a grant
+has at most one decision and a second one is refused as already existing. The time of a decision is the
+object's `creationTimestamp`.
+
+The reviewer is attested by the apiserver, not claimed by the browser. `admission.enabled` (default true,
+Kubernetes 1.30 or later) ships two `ValidatingAdmissionPolicy` objects with bindings:
+
+- an `AccessReviewDecision` is accepted only if `spec.reviewedBy` equals the authenticated requester's
+  username (`request.userInfo.username`), it is named `<campaign>-<grantID>`, and it is never changed;
+- a decision written into a campaign (`spec.decisions`) is accepted only if it was already there or its
+  `reviewedBy` is the requester.
+
+Admission cannot read the campaign's snapshot, so the assigned reviewer is enforced by the controller: it
+applies a decision only when `reviewedBy` is the reviewer assigned to that grant (the snapshot's `reviewer`)
+and the grant is in the snapshot, and lists every other decision it read in `status.ignoredDecisions`. The page
+offers Approve and Revoke on a grant only to its assigned reviewer, and does not show an ignored decision as
+decided. The controller reads decisions with an uncached list, because a revocation is decided on them.
+
+Reviewers must be able to create decisions, which this chart grants only to `rbac.admin.groups`: a reviewer
+named in a campaign who is not in those groups cannot decide from the portal.
 
 ## Audit trail
 

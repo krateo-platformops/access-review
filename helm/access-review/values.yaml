@@ -98,3 +98,13 @@ portal:
   # Namespace the snapshot and evidence ConfigMaps live in. The Start review form creates every campaign
   # with this storageNamespace, and rbac.admin.groups may `get` ConfigMaps there (and nowhere else).
   storageNamespace: krateo-system
+
+# Admission that makes a reviewer server-attested. A ValidatingAdmissionPolicy (Kubernetes 1.30 or later):
+#   - an AccessReviewDecision may be created only with reviewedBy equal to the requester's username, named
+#     <campaign>-<grantID>, and is never updated;
+#   - a decision written into a campaign (spec.decisions) may be added or changed only with reviewedBy equal
+#     to the requester's username.
+# Without it a reviewer could be claimed by whoever sends the request. Turn it off only where the cluster has
+# no ValidatingAdmissionPolicy API.
+admission:
+  enabled: true

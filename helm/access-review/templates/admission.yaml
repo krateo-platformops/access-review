@@ -1,0 +1,85 @@
+{{- if .Values.admission.enabled }}
+{{- /*
+The reviewer of a decision is attested by the apiserver, not claimed by the client. The portal builds the
+request in the browser, so a reviewedBy it sends proves nothing; request.userInfo.username is the
+authenticated caller. The policy requires the two to be equal.
+
+AccessReviewDecision (what the portal writes):
+  - reviewedBy == the requester (create and update);
+  - the name is <campaign>-<grantID>, so a grant has at most one decision and a second create is refused as
+    already existing, rather than two reviewers racing to overwrite one another;
+  - an update changes nothing: a decision, once made, stays.
+AccessReviewCampaign: a decision written into spec.decisions (create or update) is accepted only if it is
+unchanged from what the campaign already held, or its reviewedBy is the requester.
+
+Whether that requester is the reviewer ASSIGNED to the grant is not decided here: admission cannot read the
+campaign's snapshot. The controller applies a decision only when reviewedBy is the grant's assigned reviewer,
+and lists the others in status.ignoredDecisions.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "access-review.name" . }}-decision-reviewer
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["accessreview.krateo.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["accessreviewdecisions"]
+  validations:
+    - expression: "object.spec.reviewedBy == request.userInfo.username"
+      messageExpression: "'reviewedBy must be the requester, ' + request.userInfo.username + ', not ' + object.spec.reviewedBy"
+      reason: Forbidden
+    - expression: "request.operation != 'CREATE' || object.metadata.name == object.spec.campaign + '-' + object.spec.grantID"
+      messageExpression: "'a decision is named <campaign>-<grantID>: ' + object.spec.campaign + '-' + object.spec.grantID"
+      reason: Invalid
+    - expression: "request.operation != 'UPDATE' || object.spec == oldObject.spec"
+      message: a decision is not changed once it is made
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "access-review.name" . }}-decision-reviewer
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "access-review.name" . }}-decision-reviewer
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "access-review.name" . }}-campaign-decision-reviewer
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["accessreview.krateo.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["accessreviewcampaigns"]
+  validations:
+    - expression: >-
+        object.spec.?decisions.orValue([]).all(d,
+          d.?reviewedBy.orValue('') == request.userInfo.username ||
+          (request.operation == 'UPDATE' && oldObject.spec.?decisions.orValue([]).exists(o, o == d)))
+      message: a decision written into a campaign must have reviewedBy equal to the requester
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "access-review.name" . }}-campaign-decision-reviewer
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "access-review.name" . }}-campaign-decision-reviewer
+  validationActions: ["Deny"]
+{{- end }}

@@ -12,6 +12,11 @@ rules:
   - apiGroups: ["accessreview.krateo.io"]
     resources: ["accessreviewcampaigns/status"]
     verbs: ["get", "update", "patch"]
+  # The reviewers' decisions, one object each: read only, with an uncached list (a revocation is decided
+  # on them). The controller never writes one.
+  - apiGroups: ["accessreview.krateo.io"]
+    resources: ["accessreviewdecisions"]
+    verbs: ["list"]
   # Grants-in-scope: snapshotted and, on revoke, updated/deleted.
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings", "clusterrolebindings"]

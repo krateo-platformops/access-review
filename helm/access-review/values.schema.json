@@ -301,6 +301,16 @@
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
         }
       }
+    },
+    "admission": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Admission that binds a decision's reviewer to the requester.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
     }
   },
   "additionalProperties": false

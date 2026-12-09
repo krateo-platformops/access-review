@@ -2,9 +2,12 @@
 Grants for the people who run campaigns. The portal (and kubectl) write as the signed-in person,
 so that person holds the verbs; the controller's own ServiceAccount is not involved.
 
-  - accessreviewcampaigns: create (Start review), get/list/watch (the list and the detail page),
-    patch (Approve and Revoke append to spec.decisions). A campaign is cluster-scoped, so this is a
-    ClusterRole. No update, no delete: nothing here needs them.
+  - accessreviewcampaigns: create (Start review), get/list/watch (the list and the detail page). A
+    campaign is cluster-scoped, so this is a ClusterRole. No patch, no update, no delete: a decision is
+    not written into the campaign.
+  - accessreviewdecisions: create (Approve and Revoke each create one object), get/list/watch (the detail
+    page). No update, no delete: a decision, once made, is not changed. The admission policy
+    (admission.yaml) makes the object's reviewedBy the requester.
   - configmaps, in portal.storageNamespace only: get (no list, no watch), for the snapshot of a
     campaign's grants and its evidence report. The names are <campaign>-snapshot and
     <campaign>-evidence, which are not known ahead, so they cannot be listed in resourceNames.
@@ -26,7 +29,10 @@ metadata:
 rules:
   - apiGroups: ["accessreview.krateo.io"]
     resources: ["accessreviewcampaigns"]
-    verbs: ["create", "get", "list", "watch", "patch"]
+    verbs: ["create", "get", "list", "watch"]
+  - apiGroups: ["accessreview.krateo.io"]
+    resources: ["accessreviewdecisions"]
+    verbs: ["create", "get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

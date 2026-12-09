@@ -1,0 +1,107 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: accessreviewdecisions.accessreview.krateo.io
+spec:
+  group: accessreview.krateo.io
+  names:
+    categories:
+    - accessreview
+    - krateo
+    kind: AccessReviewDecision
+    listKind: AccessReviewDecisionList
+    plural: accessreviewdecisions
+    singular: accessreviewdecision
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.campaign
+      name: CAMPAIGN
+      type: string
+    - jsonPath: .spec.grantID
+      name: GRANT
+      type: string
+    - jsonPath: .spec.decision
+      name: DECISION
+      type: string
+    - jsonPath: .spec.reviewedBy
+      name: BY
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          An AccessReviewDecision records a reviewer's Approve or Revoke on one grant of a campaign. Create-only: see
+          AccessReviewDecisionSpec.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              An AccessReviewDecisionSpec is one reviewer's decision on one grant of one campaign.
+
+              A decision is its own object, created once and never changed, so two reviewers deciding at the same moment
+              write two objects and cannot overwrite each other (a merge patch of spec.decisions would). Its name is
+              <campaign>-<grantID>, so a grant has at most one decision: a second create is refused as already existing.
+              An admission policy shipped with the chart requires reviewedBy to be the authenticated requester, so the
+              reviewer is attested by the apiserver, not claimed by the client; the object's creationTimestamp is the
+              time of the decision.
+            properties:
+              campaign:
+                description: 'Campaign: name of the AccessReviewCampaign the decision
+                  belongs to.'
+                minLength: 1
+                type: string
+              comment:
+                description: 'Comment: optional reviewer justification (kept in the
+                  evidence report).'
+                type: string
+              decision:
+                description: 'Decision: Approve keeps the grant, Revoke removes it.'
+                enum:
+                - Approve
+                - Revoke
+                type: string
+              grantID:
+                description: 'GrantID: id of the grant in the campaign snapshot.'
+                minLength: 1
+                type: string
+              reviewedBy:
+                description: 'ReviewedBy: who took the decision. Admission requires
+                  it to equal the requester''s username.'
+                minLength: 1
+                type: string
+            required:
+            - campaign
+            - decision
+            - grantID
+            - reviewedBy
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}
