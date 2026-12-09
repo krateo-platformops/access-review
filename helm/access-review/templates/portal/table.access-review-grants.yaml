@@ -1,0 +1,142 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+The grants of one campaign: the ones still waiting for a decision (each with Approve and Revoke while the
+campaign is InReview) and the ones already decided.
+
+A DECISION IS ONE WRITE: a merge PATCH of {"spec":{"decisions":[...]}} on the campaign, sent with the signed-in
+person's own credential and Content-Type application/merge-patch+json. The decisions already on the campaign
+ride in the `existing` cell (a merge patch replaces an array, so they are sent back with the new one).
+
+THE TARGET. Both actions name ONE static ref whose name is a sentinel that is never a campaign
+(`select-a-campaign`): a PATCH with no name must be impossible from here. The row's own `campaignName` cell
+replaces it through payloadToOverride metadata.name, which the action fabric writes into the /call URL. A
+campaign is cluster-scoped, so the ref carries no namespace.
+
+WHO. reviewedBy is the username snowplow injects for a widget that declares identityContext [username]. It is
+read server-side, but it travels through the browser in the PATCH body, so it is a label, not proof: the
+apiserver's audit record of the write names the real caller, and that is the record to rely on.
+*/}}
+{{- range $kind := list "pending" "decided" }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: access-review-grants-{{ $kind }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  identityContext: [username]
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ $.Release.Namespace }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    fitContent: true
+    exportable: false
+    pagination:
+      defaultPageSize: 20
+    columns:
+      - valueKey: subject
+        title: Who
+      - valueKey: role
+        title: Role
+      - valueKey: binding
+        title: Granted by
+      - valueKey: reviewer
+        title: Reviewer
+{{- if eq $kind "decided" }}
+      - valueKey: decision
+        title: Decision
+      - valueKey: reviewedBy
+        title: Decided by
+      - valueKey: reviewedAt
+        title: Decided
+{{- end }}
+    dataSource: []
+{{- if eq $kind "pending" }}
+    rowActionsDisplay: buttons
+    rowActions:
+      - actionId: approve
+        label: Approve
+        visibleWhenKey: canDecide
+      - actionId: revoke
+        label: Revoke
+        danger: true
+        visibleWhenKey: canDecide
+    actions:
+      rest:
+        - id: approve
+          type: rest
+          resourceRefId: decide-grant
+          headers:
+            - 'Content-Type: application/merge-patch+json'
+          payloadToOverride:
+            - name: metadata.name
+              value: '${ .json.campaignName }'
+            - name: spec.decisions
+              value: >-
+                ${ ((.json.existing | fromjson) + [ { grantID: .json.grantId, decision: "Approve", reviewedBy: .json.me, reviewedAt: (now | todate) } ]) }
+          confirmation:
+            title: Keep this grant?
+            message: Approving records that this person still needs this access. Nothing changes in the cluster. Your name is recorded as the reviewer.
+            okLabel: Approve
+          successMessage: Grant approved
+          errorMessage: '${ .response.message // "The decision was not recorded." }'
+          loading:
+            display: true
+        - id: revoke
+          type: rest
+          resourceRefId: decide-grant
+          headers:
+            - 'Content-Type: application/merge-patch+json'
+          payloadToOverride:
+            - name: metadata.name
+              value: '${ .json.campaignName }'
+            - name: spec.decisions
+              value: >-
+                ${ ((.json.existing | fromjson) + [ { grantID: .json.grantId, decision: "Revoke", reviewedBy: .json.me, reviewedAt: (now | todate) } ]) }
+          confirmation:
+            title: Revoke this grant?
+            message: The person loses this access. Krateo removes them from the role binding within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer.
+            okLabel: Revoke
+          successMessage: Revoke recorded. It is applied within a few minutes.
+          errorMessage: '${ .response.message // "The decision was not recorded." }'
+          loading:
+            display: true
+{{- end }}
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def dash: if . == "" then "—" else . end;
+           [ ({{ if eq $kind "pending" }}.pending{{ else }}.decidedRows{{ end }} // [])[] | [
+               cell("subject"; .subject),
+               cell("role"; .role),
+               cell("binding"; .binding),
+               cell("reviewer"; (.reviewer | dash))
+{{- if eq $kind "decided" }},
+               cell("decision"; .decision),
+               cell("reviewedBy"; (.reviewedBy | dash)),
+               (cell("reviewedAt"; (.reviewedAt | dash)) + (if .reviewedAt != "" then { format: "ago" } else {} end))
+{{- else }},
+               cell("canDecide"; .canDecide),
+               cell("grantId"; .grantId),
+               cell("me"; .me),
+               cell("existing"; .existing),
+               cell("campaignName"; .campaignName)
+{{- end }}
+           ] ] }
+{{- if eq $kind "pending" }}
+  resourcesRefs:
+    items:
+      - id: decide-grant
+        apiVersion: accessreview.krateo.io/v1alpha1
+        resource: accessreviewcampaigns
+        name: select-a-campaign
+        verb: PATCH
+{{- end }}
+{{- end }}
+{{- end }}

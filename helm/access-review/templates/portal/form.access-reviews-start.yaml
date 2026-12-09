@@ -1,0 +1,110 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+Start review: creates an AccessReviewCampaign as the signed-in person. A campaign is cluster-scoped, so the
+ref declares no namespace (snowplow routes a cluster-scoped write when the `namespace` query param is
+omitted). User input reaches the object only as JSON values built by jq, never as a string spliced into a
+template. storageNamespace is fixed to the chart's: the page's reads and the Role that lets admins read the
+snapshot are for that namespace only.
+
+Empty optional fields are left out of the object rather than sent empty: the portal form sends `[]` for an
+untouched array, and an empty scope means every namespace, which must be a choice (the field is named
+"All namespaces" when none are listed), not an accident of an empty box.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: access-reviews-start
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - name
+        - reviewers
+      properties:
+        name:
+          type: string
+          title: Campaign name
+          description: Lowercase letters, digits and dashes. It cannot be changed afterwards.
+          pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+          maxLength: 63
+        title:
+          type: string
+          title: Title
+          description: Shown on the list and kept in the evidence report.
+        description:
+          type: string
+          title: Purpose
+          description: Why this review is run. Kept in the evidence report.
+        namespaces:
+          type: array
+          title: Namespaces to review
+          description: Leave empty to review the bindings of every namespace.
+          items:
+            type: string
+        includeClusterRoleBindings:
+          type: boolean
+          title: Include cluster-wide bindings
+          default: false
+        subjectKinds:
+          type: array
+          title: Who to review
+          description: Users and groups by default. Add service accounts to review those too.
+          default: [User, Group]
+          items:
+            type: string
+            enum: [User, Group, ServiceAccount]
+        reviewers:
+          type: array
+          title: Reviewers
+          description: Usernames. Grants are shared out among them. At least one.
+          minItems: 1
+          items:
+            type: string
+        deadline:
+          type: string
+          title: Deadline
+          description: 'When the campaign closes, as an RFC 3339 time, for example 2026-12-31T23:59:59Z. Leave empty for none.'
+        onExpiry:
+          type: string
+          title: At the deadline, grants nobody decided are
+          default: Keep
+          enum: [Keep, Revoke]
+    submitActionId: start-review
+    actions:
+      rest:
+        - id: start-review
+          type: rest
+          resourceRefId: campaign-to-post
+          successMessage: '${ "Review " + .response.metadata.name + " started. Open it from the list." }'
+          errorMessage: '${ .response.message // "The review was not started." }'
+          confirmation:
+            title: Start this review?
+            message: Krateo takes a snapshot of the matching role bindings. Reviewers then approve or revoke each grant, and revoked grants are removed from the cluster. Revoking is not undone by the review.
+            okLabel: Start review
+          headers:
+            - 'Content-Type: application/json'
+          payloadToOverride:
+            - name: metadata
+              value: '${ { name: .json.name } }'
+            - name: spec
+              value: >-
+                ${ { title: (.json.title // ""), description: (.json.description // ""),
+                     scope: ({ includeClusterRoleBindings: (.json.includeClusterRoleBindings // false),
+                               subjectKinds: ((.json.subjectKinds // []) | if length == 0 then ["User","Group"] else . end) }
+                             + (if ((.json.namespaces // []) | length) > 0 then { namespaces: .json.namespaces } else {} end)),
+                     reviewers: [ (.json.reviewers // [])[] | { name: . } ],
+                     onExpiry: (.json.onExpiry // "Keep"),
+                     storageNamespace: {{ .Values.portal.storageNamespace | toJson }},
+                     decisions: [] }
+                   + (if (.json.deadline // "") != "" then { deadline: .json.deadline } else {} end) }
+  resourcesRefs:
+    items:
+      - id: campaign-to-post
+        apiVersion: accessreview.krateo.io/v1alpha1
+        resource: accessreviewcampaigns
+        verb: POST
+{{- end }}

@@ -1,0 +1,51 @@
+{{- if .Values.portal.enabled }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: access-reviews-campaigns
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  apiRef:
+    name: access-reviews
+    namespace: {{ .Release.Namespace }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    # A row opens the campaign. The route param rides in a cell with no column (the campaign's own name).
+    rowNavigateTo: /access-reviews/{routeName}
+    pagination:
+      defaultPageSize: 10
+    columns:
+      - valueKey: title
+        title: Campaign
+      - valueKey: scope
+        title: Scope
+      - valueKey: phase
+        title: State
+      - valueKey: progress
+        title: Decided
+      - valueKey: revoked
+        title: Revoked
+      - valueKey: deadline
+        title: Deadline
+      - valueKey: onExpiry
+        title: On expiry
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def dash: if . == "" then "—" else . end;
+           [ (.campaigns // [])[] | [
+               cell("title"; .title),
+               cell("scope"; .scope),
+               cell("phase"; .phase),
+               cell("progress"; (.decided | tostring) + " of " + (.total | tostring)),
+               cell("revoked"; .revoked),
+               (cell("deadline"; (.deadline | dash)) + (if .deadline != "" then { format: "date" } else {} end)),
+               cell("onExpiry"; .onExpiry),
+               cell("routeName"; .name)
+           ] ] }
+{{- end }}

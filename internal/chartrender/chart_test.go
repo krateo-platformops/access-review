@@ -130,8 +130,15 @@ func TestDefaultBindIsScopedToTheCMPRoles(t *testing.T) {
 	if env, _ := o.ControllerEnv("ACCESS_REVIEW_REBINDABLE_ROLES"); env != "" {
 		t.Fatalf("ACCESS_REVIEW_REBINDABLE_ROLES = %q, want empty by default", env)
 	}
-	if len(o.Roles) != 1 || o.Roles[0].Name != "access-review-leader-election" {
-		t.Fatalf("by default only the leader-election Role is rendered, got %d Roles", len(o.Roles))
+	// By default: the leader-election Role, and the administrators' report-reader Role (admin_test.go).
+	// No rebind Role: those exist only for rbac.rebindableRoles.
+	var names []string
+	for _, r := range o.Roles {
+		names = append(names, r.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"access-review-leader-election", "access-review-report-reader"}) {
+		t.Fatalf("by default only the leader-election and report-reader Roles are rendered, got %v", names)
 	}
 }
 

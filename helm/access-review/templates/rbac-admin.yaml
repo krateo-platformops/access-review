@@ -1,0 +1,77 @@
+{{- /*
+Grants for the people who run campaigns. The portal (and kubectl) write as the signed-in person,
+so that person holds the verbs; the controller's own ServiceAccount is not involved.
+
+  - accessreviewcampaigns: create (Start review), get/list/watch (the list and the detail page),
+    patch (Approve and Revoke append to spec.decisions). A campaign is cluster-scoped, so this is a
+    ClusterRole. No update, no delete: nothing here needs them.
+  - configmaps, in portal.storageNamespace only: get (no list, no watch), for the snapshot of a
+    campaign's grants and its evidence report. The names are <campaign>-snapshot and
+    <campaign>-evidence, which are not known ahead, so they cannot be listed in resourceNames.
+
+Bound to rbac.admin.groups (default admins) and nobody else. A tenant group is never bound.
+*/}}
+{{- if .Values.rbac.admin.enabled }}
+{{- range .Values.rbac.admin.groups }}
+{{- if or (hasPrefix "system:" .) (contains "*" .) (eq (trim .) "") }}
+{{- fail (printf "rbac.admin.groups: %q is not a platform administrator group; these grants are cluster-scoped" .) }}
+{{- end }}
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "access-review.name" . }}-campaign-admin
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["accessreview.krateo.io"]
+    resources: ["accessreviewcampaigns"]
+    verbs: ["create", "get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "access-review.name" . }}-campaign-admin
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "access-review.name" . }}-campaign-admin
+subjects:
+  {{- range .Values.rbac.admin.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "access-review.name" . }}-report-reader
+  namespace: {{ .Values.portal.storageNamespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "access-review.name" . }}-report-reader
+  namespace: {{ .Values.portal.storageNamespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "access-review.name" . }}-report-reader
+subjects:
+  {{- range .Values.rbac.admin.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}
