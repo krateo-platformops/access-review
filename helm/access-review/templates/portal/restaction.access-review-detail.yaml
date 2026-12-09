@@ -1,13 +1,14 @@
 {{- if .Values.portal.enabled }}
 {{- /* One campaign and its grants. Route param: ?extras name (the campaign). The grants come from the snapshot
-ConfigMap the controller wrote (status.snapshotRef); the decisions come from the campaign's spec.decisions.
+ConfigMap the controller wrote (status.snapshotRef); the decisions come from the AccessReviewDecision objects (and, as written, the campaign's spec.decisions).
 Both reads run as the signed-in person. The snapshot is read only once the campaign has one, and a read
 that fails is reported as snapshotMissing, never as an empty list of grants.
 
-`existing` is every decision on the campaign as it was read: a merge patch replaces an array wholesale,
-so each Approve or Revoke sends the existing decisions back with its own appended. Two reviewers deciding
-in the same moment can therefore lose one of the two decisions (the later write wins). The page shows
-the count, so a lost decision is visible as a grant that is still pending. */}}
+A decision is its own AccessReviewDecision object (created once, never changed), so two reviewers deciding
+at the same moment cannot overwrite one another. The page counts a decision only as the controller does: its
+reviewedBy must be the reviewer assigned to the grant (admission makes reviewedBy the requester). A
+decision from anyone else is not shown as decided. Decisions written into the campaign itself
+(spec.decisions) are shown too. */}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:
@@ -37,11 +38,18 @@ spec:
         - 'Accept: application/json'
       continueOnError: true
       errorKey: snapshotErr
+    - name: decisions
+      path: /apis/accessreview.krateo.io/v1alpha1/accessreviewdecisions
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: decisionsErr
   filter: |
     def s: if type == "string" then . else "" end;
     def n: if type == "number" then . else 0 end;
     def one: if type == "array" then .[0] else . end;
-    def row($d; $me; $canDecide; $existing; $cname):
+    def row($d; $me; $inReview; $cname):
       ($d[.id] // {}) as $dec
       | { grantId: .id,
           subject: ((.subjectKind | s) + " " + (.subjectName | s) + (if (.subjectNamespace // "") != "" then " (" + .subjectNamespace + ")" else "" end)),
@@ -51,19 +59,23 @@ spec:
           decision: (($dec.decision | s) | if . == "" then "Pending" else . end),
           reviewedBy: ($dec.reviewedBy | s),
           reviewedAt: ($dec.reviewedAt | s),
-          canDecide: (if $canDecide and ($dec.decision // "") == "" then "true" else "false" end),
+          canDecide: (if $inReview and ($dec.decision // "") == "" and ((.reviewer | s) == "" or (.reviewer | s) == $me) then "true" else "false" end),
           me: $me,
-          existing: $existing,
           campaignName: $cname };
     ((.campaign | one) | if type == "object" then . else {} end) as $c
-    | ($c.spec.decisions // []) as $decisions
-    | ([ $decisions[] | { key: (.grantID | s), value: . } ] | from_entries) as $byGrant
     | ((.username // "") | s) as $me
     | ((($c.status.phase | s) | if . == "" then "Open" else . end) == "InReview") as $inReview
-    | ($decisions | map({ grantID: (.grantID | s), decision: (.decision | s), reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s), comment: (.comment | s) })) as $slim
     | (try ((.snapshot | one | .data["grants.json"] | fromjson) // []) catch null) as $grants
     | ($grants // []) as $g
-    | ([ $g[] | row($byGrant; $me; $inReview; ($slim | tojson); ($c.metadata.name | s)) ]) as $rows
+    | ([ $g[] | { key: (.id | s), value: (.reviewer | s) } ] | from_entries) as $assigned
+    | ([ (.decisions.items // [])[]
+         | select((.spec.campaign | s) == ($c.metadata.name | s))
+         | (.spec.grantID | s) as $gid
+         | select(($assigned | has($gid)) and (($assigned[$gid]) == "" or ($assigned[$gid]) == (.spec.reviewedBy | s)))
+         | { grantID: (.spec.grantID | s), decision: (.spec.decision | s), reviewedBy: (.spec.reviewedBy | s), reviewedAt: (.metadata.creationTimestamp | s) } ]) as $objs
+    | ([ (($c.spec.decisions // []) | map({ grantID: (.grantID | s), decision: (.decision | s), reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s) }))[], $objs[] ]
+        | map({ key: .grantID, value: . }) | from_entries) as $byGrant
+    | ([ $g[] | row($byGrant; $me; $inReview; ($c.metadata.name | s)) ]) as $rows
     | { found: (($c.metadata.name // "") != ""),
         name: ($c.metadata.name | s),
         title: ((($c.spec.title | s) | select(. != "")) // ($c.metadata.name | s)),

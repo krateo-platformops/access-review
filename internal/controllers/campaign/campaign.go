@@ -222,7 +222,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	cr.Status.SnapshotRef = &campaignv1alpha1.ObjectRef{Namespace: snapCM.Namespace, Name: snapCM.Name}
 	cr.Status.SnapshotAt = ptr.To(snapCM.CreationTimestamp)
 
-	decisions := decisionsByID(cr)
+	decisions, ignored, err := e.reviewDecisions(ctx, cr, grants)
+	if err != nil {
+		return reconciler.ExternalObservation{}, err
+	}
+	cr.Status.IgnoredDecisions = ignored
 	total := len(grants)
 	decided, approved, revoked := 0, 0, 0
 	for _, g := range grants {
@@ -346,7 +350,11 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 		return e.takeSnapshot(ctx, cr)
 	}
 
-	decisions := decisionsByID(cr)
+	decisions, ignored, err := e.reviewDecisions(ctx, cr, grants)
+	if err != nil {
+		return err
+	}
+	cr.Status.IgnoredDecisions = ignored
 	expired := e.expired(cr)
 
 	// Apply the pending revocations.

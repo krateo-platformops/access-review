@@ -6,8 +6,11 @@
 // and then, impersonating an administrator and a tenant user:
 //   - runs the Start review form's own payload expression (the one in the rendered Form, through jq) and
 //     creates the campaign it produces: the administrator succeeds, the tenant is Forbidden;
-//   - runs the Approve and Revoke actions' own spec.decisions expression and merge-patches the campaign with
-//     it: the administrator succeeds (and the CRD accepts what the page builds), the tenant is Forbidden;
+//   - runs the Approve and Revoke actions' own payload expressions and creates the AccessReviewDecision they
+//     build: the administrator succeeds (and the CRD accepts what the page builds), the tenant is Forbidden;
+//   - with the chart's admission policy applied: a spoofed reviewedBy is denied, the genuine one is allowed, a
+//     second decision on the same grant is refused, and many decisions created at once all survive;
+//   - the controller counts a decision only from the reviewer assigned to the grant;
 //   - reads the snapshot ConfigMap in the storage namespace, and nothing else there.
 package campaign
 
@@ -16,13 +19,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	campaignv1alpha1 "github.com/krateo-platformops/access-review/apis/campaign/v1alpha1"
 	"github.com/krateo-platformops/access-review/internal/chartrender"
+	"github.com/krateo-platformops/access-review/internal/report"
+	plumbingevent "github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -36,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
+	"time"
 )
 
 var campaignGVK = schema.GroupVersionKind{Group: "accessreview.krateo.io", Version: "v1alpha1", Kind: "AccessReviewCampaign"}
@@ -140,7 +150,7 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 	t.Cleanup(func() { _ = env.Stop() })
 
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{rbacv1.AddToScheme, corev1.AddToScheme, authzv1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{rbacv1.AddToScheme, corev1.AddToScheme, authzv1.AddToScheme, campaignv1alpha1.SchemeBuilder.AddToScheme} {
 		if err := add(scheme); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +182,11 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 		mustCreate(ctx, t, superuser, &o.RoleBindings[i])
 	}
 
+	// The admission policies the chart ships, exactly as rendered.
+	applyAdmission(ctx, t, cfg, manifest)
+
 	alice := asUser(t, cfg, scheme, "alice", "admins")
+	erin := asUser(t, cfg, scheme, "erin", "admins")
 	bob := asUser(t, cfg, scheme, "bob", "tenant-acme")
 
 	campaign := func(name string) *unstructured.Unstructured {
@@ -228,40 +242,145 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 		t.Fatalf("an admin creating the minimal campaign: %v", err)
 	}
 
-	// --- Approve and Revoke: the actions' own spec.decisions expression, sent as a merge patch. ---
+	// --- Approve and Revoke: the actions' own payload, POSTed as a new AccessReviewDecision. ---
 	grants := renderedWidget(t, manifest, "Table", "access-review-grants-pending")
-	decide := func(c client.Client, action, existing, grantID string) error {
-		cells := map[string]any{"json": map[string]any{"campaignName": "quarterly", "grantId": grantID, "me": "alice", "existing": existing}}
-		dec := jq(t, override(t, grants, action, "spec.decisions"), cells)
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"name": "quarterly"}, "spec": map[string]any{"decisions": dec}})
-		return c.Patch(ctx, campaign("quarterly"), client.RawPatch(types.MergePatchType, patch))
+	decisionGVK := schema.GroupVersionKind{Group: "accessreview.krateo.io", Version: "v1alpha1", Kind: "AccessReviewDecision"}
+	build := func(action, grantID, me string) *unstructured.Unstructured {
+		cells := map[string]any{"json": map[string]any{"campaignName": "quarterly", "grantId": grantID, "me": me}}
+		name := jq(t, override(t, grants, action, "metadata.name"), cells)
+		spec := jq(t, override(t, grants, action, "spec"), cells)
+		u := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": name}, "spec": spec}}
+		u.SetGroupVersionKind(decisionGVK)
+		return u
 	}
-	if err := decide(bob, "approve", "[]", "g1"); !apierrors.IsForbidden(err) {
+	// The static payload names the kind, as the action sends it.
+	pl := actionPayload(t, grants, "approve")
+	if pl["kind"] != "AccessReviewDecision" || pl["apiVersion"] != "accessreview.krateo.io/v1alpha1" {
+		t.Fatalf("action payload = %v", pl)
+	}
+
+	if err := bob.Create(ctx, build("approve", "g1", "bob")); !apierrors.IsForbidden(err) {
 		t.Fatalf("a tenant user deciding: want Forbidden, got %v", err)
 	}
-	if err := decide(alice, "approve", "[]", "g1"); err != nil {
-		t.Fatalf("admin Approve: %v", err)
+	// Wait until the admission policy is enforcing, with a dry run so nothing is stored.
+	waitDenied(ctx, t, alice, build("approve", "g1", "carol"))
+	// A spoofed reviewedBy: alice sends carol's name.
+	if err := alice.Create(ctx, build("approve", "g1", "carol")); err == nil || !strings.Contains(err.Error(), "reviewedBy must be the requester") {
+		t.Fatalf("a spoofed reviewedBy: want the admission denial, got %v", err)
 	}
-	if err := alice.Get(ctx, client.ObjectKeyFromObject(got), got); err != nil {
+	// The genuine one.
+	if err := alice.Create(ctx, build("approve", "g1", "alice")); err != nil {
+		t.Fatalf("admin Approve as herself: %v", err)
+	}
+	// The same grant again, by anyone: refused as existing, not overwritten.
+	if err := erin.Create(ctx, build("revoke", "g1", "erin")); !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("a second decision on a decided grant: want AlreadyExists, got %v", err)
+	}
+	// A name that is not <campaign>-<grantID>.
+	bad := build("revoke", "g9", "alice")
+	bad.SetName("something-else")
+	if err := alice.Create(ctx, bad); err == nil || !strings.Contains(err.Error(), "a decision is named") {
+		t.Fatalf("a mis-named decision: want the admission denial, got %v", err)
+	}
+	// Decisions are never changed or removed by an admin.
+	d1 := &unstructured.Unstructured{}
+	d1.SetGroupVersionKind(decisionGVK)
+	if err := alice.Get(ctx, types.NamespacedName{Name: "quarterly-g1"}, d1); err != nil {
+		t.Fatalf("admin reading her decision: %v", err)
+	}
+	_ = unstructured.SetNestedField(d1.Object, "Revoke", "spec", "decision")
+	if err := alice.Update(ctx, d1); !apierrors.IsForbidden(err) {
+		t.Fatalf("an admin changing a decision: want Forbidden, got %v", err)
+	}
+	if err := alice.Delete(ctx, d1); !apierrors.IsForbidden(err) {
+		t.Fatalf("an admin deleting a decision: want Forbidden, got %v", err)
+	}
+	// A decision is not written into the campaign by an admin any more.
+	patch := []byte(`{"spec":{"decisions":[{"grantID":"g5","decision":"Revoke","reviewedBy":"alice"}]}}`)
+	if err := alice.Patch(ctx, campaign("quarterly"), client.RawPatch(types.MergePatchType, patch)); !apierrors.IsForbidden(err) {
+		t.Fatalf("an admin patching the campaign: want Forbidden, got %v", err)
+	}
+
+	// Many decisions at once, from two reviewers, on different grants: every one survives. (A merge patch of
+	// spec.decisions loses all but the last of a burst like this.)
+	const n = 24
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			who, c := "alice", alice
+			if i%2 == 1 {
+				who, c = "erin", erin
+			}
+			errs[i] = c.Create(ctx, build("revoke", fmt.Sprintf("c%02d", i), who))
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent decision %d: %v", i, err)
+		}
+	}
+	all := &unstructured.UnstructuredList{}
+	all.SetGroupVersionKind(schema.GroupVersionKind{Group: "accessreview.krateo.io", Version: "v1alpha1", Kind: "AccessReviewDecisionList"})
+	if err := alice.List(ctx, all); err != nil {
 		t.Fatal(err)
 	}
-	cur, _, _ := unstructured.NestedSlice(got.Object, "spec", "decisions")
-	curJSON, _ := json.Marshal(cur)
-	if err := decide(alice, "revoke", string(curJSON), "g2"); err != nil {
-		t.Fatalf("admin Revoke on top of the existing decision: %v", err)
+	if len(all.Items) != n+1 {
+		t.Fatalf("%d decisions stored, want %d concurrent + the first", len(all.Items), n)
 	}
-	if err := alice.Get(ctx, client.ObjectKeyFromObject(got), got); err != nil {
+
+	// A decision written into the campaign by someone who may (a cluster administrator): reviewedBy must be
+	// the requester there too.
+	dave := asUser(t, cfg, scheme, "dave", "system:masters")
+	spoof := []byte(`{"spec":{"decisions":[{"grantID":"g5","decision":"Revoke","reviewedBy":"carol"}]}}`)
+	if err := dave.Patch(ctx, campaign("quarterly"), client.RawPatch(types.MergePatchType, spoof)); err == nil || !strings.Contains(err.Error(), "reviewedBy equal to the requester") {
+		t.Fatalf("a spoofed decision written into the campaign: want the admission denial, got %v", err)
+	}
+	own := []byte(`{"spec":{"decisions":[{"grantID":"g5","decision":"Revoke","reviewedBy":"dave"}]}}`)
+	if err := dave.Patch(ctx, campaign("quarterly"), client.RawPatch(types.MergePatchType, own)); err != nil {
+		t.Fatalf("a genuine decision written into the campaign: %v", err)
+	}
+	// ...and an unrelated update that leaves the existing decision as it is is not blocked by it.
+	label := []byte(`{"metadata":{"labels":{"touched":"yes"}}}`)
+	if err := alice.Patch(ctx, campaign("quarterly"), client.RawPatch(types.MergePatchType, label)); !apierrors.IsForbidden(err) {
+		t.Fatalf("(alice has no patch on campaigns) got %v", err)
+	}
+	if err := dave.Patch(ctx, campaign("quarterly"), client.RawPatch(types.MergePatchType, label)); err != nil {
+		t.Fatalf("an update that keeps the existing decision: %v", err)
+	}
+
+	// --- The controller counts only the assigned reviewer's decision. ---
+	e := &external{kube: superuser, log: logging.NewNopLogger(), rec: plumbingevent.NewNopRecorder(), now: time.Now}
+	cr := &campaignv1alpha1.AccessReviewCampaign{ObjectMeta: metav1.ObjectMeta{Name: "quarterly"}}
+	snapshot := []report.GrantRecord{
+		{ID: "g1", Reviewer: "alice"},  // alice's own decision: counts
+		{ID: "c01", Reviewer: "alice"}, // decided by erin, who is an admin but not the assigned reviewer: ignored
+		{ID: "c00", Reviewer: "alice"}, // decided by alice: counts
+	}
+	got2, ignored, err := e.reviewDecisions(ctx, cr, snapshot)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cur, _, _ = unstructured.NestedSlice(got.Object, "spec", "decisions")
-	if len(cur) != 2 {
-		t.Fatalf("decisions = %v, want both kept (g1 approved, g2 revoked)", cur)
+	if got2["g1"].ReviewedBy != "alice" || got2["c00"].ReviewedBy != "alice" {
+		t.Fatalf("assigned reviewer's decisions = %+v", got2)
 	}
-	if d := cur[0].(map[string]any); d["grantID"] != "g1" || d["decision"] != "Approve" || d["reviewedBy"] != "alice" || d["reviewedAt"] == nil {
-		t.Fatalf("first decision = %v", d)
+	if _, ok := got2["c01"]; ok {
+		t.Fatal("erin's decision on a grant assigned to alice was applied")
 	}
-	if d := cur[1].(map[string]any); d["grantID"] != "g2" || d["decision"] != "Revoke" {
-		t.Fatalf("second decision = %v", d)
+	foundErin := false
+	for _, ig := range ignored {
+		if strings.Contains(ig, "quarterly-c01: decided by erin, grant assigned to alice") {
+			foundErin = true
+		}
+	}
+	if !foundErin {
+		t.Fatalf("ignored = %v, want a note for erin's decision on c01", ignored)
+	}
+	if got2["g1"].ReviewedAt == nil || got2["g1"].ReviewedAt.IsZero() {
+		t.Fatal("reviewedAt must be the object's creation time")
 	}
 
 	// --- What an admin must NOT be able to do, and what a tenant can reach. ---
@@ -274,9 +393,12 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 		return !sar.Status.Allowed
 	}
 	adminGroups := []string{"admins", "system:authenticated"}
-	for _, verb := range []string{"update", "delete", "deletecollection"} {
+	for _, verb := range []string{"patch", "update", "delete", "deletecollection"} {
 		if !denied(alice, "alice", adminGroups, verb, "accessreview.krateo.io", "accessreviewcampaigns", "") {
-			t.Errorf("admin may %s campaigns; only create/get/list/watch/patch are granted", verb)
+			t.Errorf("admin may %s campaigns; only create/get/list/watch are granted", verb)
+		}
+		if !denied(alice, "alice", adminGroups, verb, "accessreview.krateo.io", "accessreviewdecisions", "") {
+			t.Errorf("admin may %s decisions; only create/get/list/watch are granted", verb)
 		}
 	}
 	if !denied(alice, "alice", adminGroups, "update", "accessreview.krateo.io", "accessreviewcampaigns/status", "") {
@@ -298,7 +420,8 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 		{"create", "accessreview.krateo.io", "accessreviewcampaigns", ""},
 		{"get", "accessreview.krateo.io", "accessreviewcampaigns", ""},
 		{"list", "accessreview.krateo.io", "accessreviewcampaigns", ""},
-		{"patch", "accessreview.krateo.io", "accessreviewcampaigns", ""},
+		{"create", "accessreview.krateo.io", "accessreviewdecisions", ""},
+		{"list", "accessreview.krateo.io", "accessreviewdecisions", ""},
 		{"get", "", "configmaps", chartrender.Namespace},
 		{"list", "widgets.templates.krateo.io", "flexes", chartrender.Namespace},
 		{"get", "widgets.templates.krateo.io", "flexes", chartrender.Namespace},
@@ -327,4 +450,61 @@ func mustCreate(ctx context.Context, t *testing.T, c client.Client, obj client.O
 	if err := c.Create(ctx, obj); err != nil {
 		t.Fatalf("apply %T %s: %v", obj, obj.GetName(), err)
 	}
+}
+
+// actionPayload returns the static payload of a rendered action.
+func actionPayload(t *testing.T, w map[string]any, actionID string) map[string]any {
+	t.Helper()
+	wd := w["spec"].(map[string]any)["widgetData"].(map[string]any)
+	for _, a := range wd["actions"].(map[string]any)["rest"].([]any) {
+		am := a.(map[string]any)
+		if am["id"] == actionID {
+			p, _ := am["payload"].(map[string]any)
+			return p
+		}
+	}
+	t.Fatalf("no action %q", actionID)
+	return nil
+}
+
+// applyAdmission applies the rendered ValidatingAdmissionPolicies and bindings.
+func applyAdmission(ctx context.Context, t *testing.T, cfg *rest.Config, manifest string) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, doc := range strings.Split(manifest, "\n---") {
+		var o map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil || o == nil {
+			continue
+		}
+		if k, _ := o["kind"].(string); k != "ValidatingAdmissionPolicy" && k != "ValidatingAdmissionPolicyBinding" {
+			continue
+		}
+		u := &unstructured.Unstructured{Object: o}
+		if err := c.Create(ctx, u); err != nil {
+			t.Fatalf("apply %s %s: %v", u.GetKind(), u.GetName(), err)
+		}
+		n++
+	}
+	if n != 4 {
+		t.Fatalf("applied %d admission objects, want 2 policies and 2 bindings", n)
+	}
+}
+
+// waitDenied waits until creating u (as a dry run, so nothing is stored) is refused by admission: the
+// policies take a moment to be enforced after they are created.
+func waitDenied(ctx context.Context, t *testing.T, c client.Client, u *unstructured.Unstructured) {
+	t.Helper()
+	for i := 0; i < 150; i++ {
+		probe := u.DeepCopy()
+		if err := c.Create(ctx, probe, client.DryRunAll); err != nil && strings.Contains(err.Error(), "reviewedBy must be the requester") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("the admission policy never started denying a spoofed reviewedBy")
 }

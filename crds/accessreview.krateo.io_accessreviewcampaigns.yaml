@@ -85,8 +85,10 @@ spec:
                 type: string
               decisions:
                 description: |-
-                  Decisions: the reviewer decisions collected so far, appended by the
-                  portal. The controller applies them (Revoke deletes the grant).
+                  Decisions: reviewer decisions written into the campaign itself. The portal does not use this field: it
+                  creates one AccessReviewDecision per decision, which cannot lose a concurrent one and is attested by
+                  admission. Decisions here are applied as written (whoever may patch a campaign may write them), and an
+                  AccessReviewDecision for the same grant takes precedence.
                 items:
                   description: |-
                     A ReviewDecision records the decision a reviewer took on a single grant
@@ -322,6 +324,13 @@ spec:
                 description: 'EvidenceSHA256: sha256 checksum of the evidence report
                   payload.'
                 type: string
+              ignoredDecisions:
+                description: |-
+                  IgnoredDecisions: decisions the controller read and did not apply, each as "<name>: <reason>" (a grant
+                  that is not in the snapshot, or a reviewer who is not the one assigned to the grant). Capped at 50.
+                items:
+                  type: string
+                type: array
               manualActions:
                 description: |-
                   ManualActions: revocations decided but not applied by the controller,

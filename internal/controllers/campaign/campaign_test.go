@@ -30,6 +30,9 @@ func newFixture(t *testing.T) *external {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := campaignv1alpha1.SchemeBuilder.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 
 	rbUser := &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "viewer-mario", Namespace: "tenant-a"},

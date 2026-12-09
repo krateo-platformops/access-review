@@ -99,8 +99,12 @@ for d in widgets:
 # The write targets are sentinels or cluster-scoped, never a real campaign, and carry no namespace.
 for name in ("access-review-grants-pending",):
     refs = by[("Table", name)]["spec"]["resourcesRefs"]["items"]
-    check(len(refs) == 1 and refs[0]["name"] == "select-a-campaign" and refs[0]["verb"] == "PATCH" and "namespace" not in refs[0],
-          "Approve/Revoke target a sentinel name, PATCH, cluster-scoped")
+    check(len(refs) == 1 and refs[0]["resource"] == "accessreviewdecisions" and refs[0]["verb"] == "POST" and "namespace" not in refs[0] and "name" not in refs[0],
+          "Approve/Revoke POST a new AccessReviewDecision, cluster-scoped, naming nothing that exists")
+    for a in by[("Table", name)]["spec"]["widgetData"]["actions"]["rest"]:
+        ov = {o["name"]: o["value"] for o in a["payloadToOverride"]}
+        check("spec.decisions" not in ov and "metadata.name" in ov and "spec" in ov, f"action {a['id']} builds a decision object, not an array patch")
+        check(not any("patch" in h.lower() for h in a["headers"]), f"action {a['id']} is a create, not a patch")
 form = by[("Form", "access-reviews-start")]["spec"]["resourcesRefs"]["items"]
 check(len(form) == 1 and form[0]["verb"] == "POST" and "namespace" not in form[0] and form[0]["resource"] == "accessreviewcampaigns", "Start review POSTs a campaign, cluster-scoped")
 check(by[("Flex", "page-access-reviews")]["metadata"]["annotations"]["krateo.io/nav-path"] == "/access-reviews", "list page is in the sidebar at /access-reviews")
@@ -125,32 +129,47 @@ check(jq(ra["access-reviews"]["spec"]["filter"], {})["campaigns"] == [], "no cam
 
 grants = [
     {"id": "g1", "bindingKind": "RoleBinding", "namespace": "t", "name": "rb", "roleRef": {"kind": "ClusterRole", "name": "krateo-role-operator"}, "subjectKind": "User", "subjectName": "dan", "reviewer": "carol"},
-    {"id": "g2", "bindingKind": "ClusterRoleBinding", "name": "crb", "roleRef": {"kind": "ClusterRole", "name": "x"}, "subjectKind": "ServiceAccount", "subjectName": "sa", "subjectNamespace": "ns", "reviewer": "carol"},
+    {"id": "g2", "bindingKind": "ClusterRoleBinding", "name": "crb", "roleRef": {"kind": "ClusterRole", "name": "x"}, "subjectKind": "ServiceAccount", "subjectName": "sa", "subjectNamespace": "ns", "reviewer": "erin"},
 ]
 def campaign(phase, decisions=None):
     return {"metadata": {"name": "q"}, "spec": {"title": "Q", "deadline": "2030-01-01T00:00:00Z", "onExpiry": "Keep", "decisions": decisions or []},
-            "status": {"phase": phase, "totalGrants": 2, "decided": len(decisions or []), "revoked": 0, "snapshotRef": {"namespace": "krateo-system", "name": "q-snapshot"}}}
+            "status": {"phase": phase, "totalGrants": 2, "decided": 0, "revoked": 0, "snapshotRef": {"namespace": "krateo-system", "name": "q-snapshot"}}}
+def decision(grant, by, what="Revoke", camp="q"):
+    return {"metadata": {"name": f"{camp}-{grant}", "creationTimestamp": "2026-06-01T00:00:00Z"}, "spec": {"campaign": camp, "grantID": grant, "decision": what, "reviewedBy": by}}
 snap = {"data": {"grants.json": json.dumps(grants)}}
 f = ra["access-review-detail"]["spec"]["filter"]
-d = jq(f, {"username": "alice", "campaign": campaign("InReview"), "snapshot": snap})
+def read(me, phase="InReview", decs=None, legacy=None, snapshot=snap, camp=None):
+    inp = {"campaign": camp or campaign(phase, legacy), "decisions": {"items": decs or []}}
+    if snapshot is not None:
+        inp["snapshot"] = snapshot
+    if me is not None:
+        inp["username"] = me
+    return jq(f, inp)
+d = read("carol")
 check(d["found"] and len(d["pending"]) == 2 and d["decidedRows"] == [] and not d["snapshotMissing"], "InReview, nothing decided: both grants pending")
-check(all(r["canDecide"] == "true" and r["me"] == "alice" and r["campaignName"] == "q" and r["existing"] == "[]" for r in d["pending"]), "pending rows may be decided, and carry the caller, the campaign and the existing decisions")
-check(d["pending"][1]["subject"] == "ServiceAccount sa (ns)" and d["pending"][0]["binding"] == "RoleBinding t/rb" and d["pending"][0]["role"] == "ClusterRole krateo-role-operator", "subject, binding and role read plainly")
-dec = [{"grantID": "g1", "decision": "Revoke", "reviewedBy": "alice", "reviewedAt": "2026-06-01T00:00:00Z"}]
-d = jq(f, {"username": "alice", "campaign": campaign("InReview", dec), "snapshot": snap})
-check([r["grantId"] for r in d["pending"]] == ["g2"] and [r["grantId"] for r in d["decidedRows"]] == ["g1"] and d["decidedRows"][0]["decision"] == "Revoke" and d["decidedRows"][0]["reviewedBy"] == "alice", "a decided grant moves to the decided list")
-check(json.loads(d["pending"][0]["existing"])[0]["grantID"] == "g1", "the existing decisions ride on the remaining rows, so the next decision appends")
-d = jq(f, {"username": "alice", "campaign": campaign("Closed"), "snapshot": snap})
+by = {r["grantId"]: r for r in d["pending"]}
+check(by["g1"]["canDecide"] == "true" and by["g2"]["canDecide"] == "false", "only the assigned reviewer is offered Approve and Revoke on a grant")
+check(all(r["me"] == "carol" and r["campaignName"] == "q" for r in d["pending"]) and "existing" not in d["pending"][0], "rows carry the caller and the campaign, and no list of existing decisions to resend")
+check(by["g2"]["subject"] == "ServiceAccount sa (ns)" and by["g1"]["binding"] == "RoleBinding t/rb" and by["g1"]["role"] == "ClusterRole krateo-role-operator", "subject, binding and role read plainly")
+d = read("carol", decs=[decision("g1", "carol")])
+check([r["grantId"] for r in d["pending"]] == ["g2"] and [r["grantId"] for r in d["decidedRows"]] == ["g1"] and d["decidedRows"][0]["decision"] == "Revoke" and d["decidedRows"][0]["reviewedBy"] == "carol" and d["decidedRows"][0]["reviewedAt"] == "2026-06-01T00:00:00Z", "a decision by the assigned reviewer moves the grant to the decided list, timed by the object")
+d = read("carol", decs=[decision("g1", "mallory")])
+check([r["grantId"] for r in d["pending"]] == ["g1", "g2"] and d["decidedRows"] == [], "a decision by someone other than the assigned reviewer is not shown as decided")
+d = read("carol", decs=[decision("g1", "carol", camp="other")])
+check(d["decidedRows"] == [], "another campaign's decision is not this campaign's")
+d = read("carol", legacy=[{"grantID": "g2", "decision": "Approve", "reviewedBy": "erin", "reviewedAt": "2026-06-02T00:00:00Z"}])
+check([r["grantId"] for r in d["decidedRows"]] == ["g2"], "a decision written into the campaign is shown, as the controller applies it")
+d = read("carol", phase="Closed")
 check(all(r["canDecide"] == "false" for r in d["pending"]), "a Closed campaign offers no decision")
-d = jq(f, {"username": "alice", "campaign": campaign("Open"), "snapshot": snap})
+d = read("carol", phase="Open")
 check(all(r["canDecide"] == "false" for r in d["pending"]), "an Open campaign (snapshot not taken) offers no decision")
-d = jq(f, {"username": "alice", "campaign": campaign("InReview")})
+d = read("carol", snapshot=None)
 check(d["snapshotMissing"] and d["pending"] == [] and d["found"], "a snapshot that could not be read is reported, not shown as no grants")
-d = jq(f, {"username": "alice", "campaign": [campaign("InReview")], "snapshot": [snap]})
+d = read("carol", camp=[campaign("InReview")], snapshot=[snap])
 check(len(d["pending"]) == 2, "an iterator's one-element array is read the same as the object")
-d = jq(f, {"username": "alice"})
+d = jq(f, {"username": "carol"})
 check(not d["found"] and d["pending"] == [] and not d["snapshotMissing"], "no campaign: not found, nothing else")
-d = jq(f, {"campaign": campaign("InReview"), "snapshot": snap})
-check(d["pending"][0]["me"] == "" , "no injected username: me is empty, never invented")
+d = read(None)
+check(all(r["me"] == "" and r["canDecide"] == "false" for r in d["pending"]), "no injected username: me is empty and nothing is offered, never invented")
 
 sys.exit(1 if fails else 0)

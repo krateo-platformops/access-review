@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestCampaign_EnvtestRealAPIServer(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS not set; skipping envtest integration test (run `make test-integration`)")
 	}
 
-	env := &envtest.Environment{}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{crdDir(t)}, ErrorIfCRDPathMissing: true}
 	cfg, err := env.Start()
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
@@ -64,6 +65,9 @@ func TestCampaign_EnvtestRealAPIServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := campaignv1alpha1.SchemeBuilder.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	kube, err := client.New(cfg, client.Options{Scheme: scheme})
@@ -347,7 +351,7 @@ func TestCampaign_EnvtestRestrictedControllerRBAC(t *testing.T) {
 		t.Fatal("helm is required: this test runs the controller with the RBAC the chart renders")
 	}
 
-	env := &envtest.Environment{}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{crdDir(t)}, ErrorIfCRDPathMissing: true}
 	cfg, err := env.Start()
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
@@ -355,7 +359,7 @@ func TestCampaign_EnvtestRestrictedControllerRBAC(t *testing.T) {
 	t.Cleanup(func() { _ = env.Stop() })
 
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{rbacv1.AddToScheme, corev1.AddToScheme, authzv1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{rbacv1.AddToScheme, corev1.AddToScheme, authzv1.AddToScheme, campaignv1alpha1.SchemeBuilder.AddToScheme} {
 		if err := add(scheme); err != nil {
 			t.Fatal(err)
 		}
@@ -546,4 +550,15 @@ func TestCampaign_EnvtestRestrictedControllerRBAC(t *testing.T) {
 	for _, r := range recs {
 		audittest.AssertConformant(t, audit.WriterController, r)
 	}
+}
+
+// crdDir is the repository's generated CRDs: the controller reads AccessReviewDecision objects, so every
+// envtest control plane that runs it installs them.
+func crdDir(t *testing.T) string {
+	t.Helper()
+	root, err := chartrender.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(root, "crds")
 }

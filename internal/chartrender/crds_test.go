@@ -83,9 +83,31 @@ func TestTheCRDComesOnlyFromTheCRDsChart(t *testing.T) {
 	}
 
 	got := renderCRDs(t, CRDsChart)
-	if len(got) != 1 {
-		t.Fatalf("the %s chart renders %d CRDs, want exactly 1", CRDsChart, len(got))
+	if len(got) != 2 {
+		t.Fatalf("the %s chart renders %d CRDs, want the campaign and the decision", CRDsChart, len(got))
 	}
+	// Both are preserved on uninstall, and the campaign is the one compared with crds/ below.
+	for _, c := range got {
+		m, _ := c["metadata"].(map[string]any)
+		a, _ := m["annotations"].(map[string]any)
+		if a["helm.sh/resource-policy"] != "keep" {
+			t.Fatalf("CRD %v annotation helm.sh/resource-policy = %v, want keep", m["name"], a["helm.sh/resource-policy"])
+		}
+	}
+	var decision map[string]any
+	idx := 0
+	for i, c := range got {
+		m, _ := c["metadata"].(map[string]any)
+		if m["name"] == crdName {
+			idx = i
+		} else {
+			decision = c
+		}
+	}
+	if m, _ := decision["metadata"].(map[string]any); m["name"] != "accessreviewdecisions.accessreview.krateo.io" {
+		t.Fatalf("second CRD %v, want accessreviewdecisions.accessreview.krateo.io", m["name"])
+	}
+	got = []map[string]any{got[idx]}
 	meta, _ := got[0]["metadata"].(map[string]any)
 	if meta["name"] != crdName {
 		t.Fatalf("rendered CRD %v, want %s", meta["name"], crdName)

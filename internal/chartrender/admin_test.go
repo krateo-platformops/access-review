@@ -33,15 +33,17 @@ func TestAdminGrantsAreExactAndBoundToAdminsOnly(t *testing.T) {
 	if cr == nil {
 		t.Fatal("no campaign-admin ClusterRole rendered by default")
 	}
-	if len(cr.Rules) != 1 {
-		t.Fatalf("rules = %+v, want exactly one", cr.Rules)
+	if len(cr.Rules) != 2 {
+		t.Fatalf("rules = %+v, want exactly two: campaigns and decisions", cr.Rules)
 	}
-	r := cr.Rules[0]
-	want := []string{"create", "get", "list", "patch", "watch"}
-	got := slices.Clone(r.Verbs)
-	slices.Sort(got)
-	if !slices.Equal(got, want) || !slices.Equal(r.APIGroups, []string{"accessreview.krateo.io"}) || !slices.Equal(r.Resources, []string{"accessreviewcampaigns"}) {
-		t.Fatalf("rule = %+v, want %v on accessreviewcampaigns only (no update, no delete, no status, no wildcard)", r, want)
+	want := []string{"create", "get", "list", "watch"}
+	for i, res := range []string{"accessreviewcampaigns", "accessreviewdecisions"} {
+		r := cr.Rules[i]
+		got := slices.Clone(r.Verbs)
+		slices.Sort(got)
+		if !slices.Equal(got, want) || !slices.Equal(r.APIGroups, []string{"accessreview.krateo.io"}) || !slices.Equal(r.Resources, []string{res}) {
+			t.Fatalf("rule %d = %+v, want %v on %s only (no patch: a decision is its own object, created once; no update, no delete, no status, no wildcard)", i, r, want, res)
+		}
 	}
 	for _, b := range o.ClusterRoleBindings {
 		if b.RoleRef.Name != cr.Name {
@@ -188,6 +190,47 @@ func TestAdminAndPortalValuesAreClosed(t *testing.T) {
 	for _, set := range []string{"rbac.admin.foo=1", "portal.foo=1", "portal.nav.foo=1", "portal.storageNamespace=Not_A_Namespace", "portal.nav.order=first"} {
 		if _, err := Render("--set", set); err == nil {
 			t.Errorf("--set %s accepted", set)
+		}
+	}
+}
+
+// The reviewer of a decision is bound to the requester by admission, shipped by default.
+func TestAdmissionPoliciesShipByDefaultAndCanBeTurnedOff(t *testing.T) {
+	m, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"kind: ValidatingAdmissionPolicy\n",
+		"name: access-review-decision-reviewer",
+		"name: access-review-campaign-decision-reviewer",
+		"object.spec.reviewedBy == request.userInfo.username",
+		"request.userInfo.username",
+		"validationActions: [\"Deny\"]",
+		"failurePolicy: Fail",
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("default render lacks %q", want)
+		}
+	}
+	if n := strings.Count(m, "kind: ValidatingAdmissionPolicyBinding"); n != 2 {
+		t.Errorf("%d bindings, want 2", n)
+	}
+	off, err := Render("--set", "admission.enabled=false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(off, "ValidatingAdmissionPolicy") {
+		t.Error("admission.enabled=false still renders a policy")
+	}
+}
+
+// The controller reads decisions and never writes one.
+func TestControllerMayOnlyListDecisions(t *testing.T) {
+	o := render(t)
+	for _, r := range controllerClusterRole(t, o).Rules {
+		if slices.Contains(r.Resources, "accessreviewdecisions") && !slices.Equal(r.Verbs, []string{"list"}) {
+			t.Fatalf("controller rule on decisions = %+v, want list only", r)
 		}
 	}
 }
