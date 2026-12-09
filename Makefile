@@ -42,6 +42,10 @@ lint-charts: ## helm lint and render every chart (access-review, access-review-c
 	    helm lint --strict "$$tmp/$$n" && helm template "$$n" "$$tmp/$$n" >/dev/null || exit 1; \
 	  done
 
+.PHONY: test-portal
+test-portal: ## portal page: widgets against the real widget CRDs, and the RESTAction jq filters (needs helm, jq, python3 + pyyaml + jsonschema)
+	python3 hack/test-portal.py
+
 .PHONY: check-schema-global
 check-schema-global: ## every closed values.schema.json declares an open `global` and renders with it injected (install-shaped)
 	hack/schema-global-check.sh

@@ -1,0 +1,38 @@
+{{- if .Values.portal.enabled }}
+{{- /* The campaign list: one read of the campaigns, rebuilt into the cells the table shows. The whitelist is
+the boundary: only the fields below leave the server. Runs as the signed-in person, so someone who may not
+list campaigns gets the portal's denied state. */}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: access-reviews
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  api:
+    - name: campaigns
+      path: /apis/accessreview.krateo.io/v1alpha1/accessreviewcampaigns
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+  filter: |
+    def s: if type == "string" then . else "" end;
+    def n: if type == "number" then . else 0 end;
+    def scope:
+      (.spec.scope // {}) as $sc
+      | (if (($sc.namespaces // []) | length) == 0 then "All namespaces" else (($sc.namespaces | join(", "))) end)
+        + (if ($sc.includeClusterRoleBindings // false) then " + cluster-wide bindings" else "" end);
+    def row:
+      { name: (.metadata.name | s),
+        title: (((.spec.title | s) | select(. != "")) // (.metadata.name | s)),
+        scope: scope,
+        deadline: (.spec.deadline | s),
+        onExpiry: ((.spec.onExpiry | s) | if . == "" then "Keep" else . end),
+        phase: ((.status.phase | s) | if . == "" then "Open" else . end),
+        total: (.status.totalGrants | n),
+        decided: (.status.decided | n),
+        revoked: (.status.revoked | n),
+        createdAt: (.metadata.creationTimestamp | s) };
+    { campaigns: ([ (.campaigns.items // [])[] | row ] | sort_by(.createdAt) | reverse) }
+{{- end }}

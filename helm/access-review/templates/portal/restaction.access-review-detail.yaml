@@ -1,0 +1,82 @@
+{{- if .Values.portal.enabled }}
+{{- /* One campaign and its grants. Route param: ?extras name (the campaign). The grants come from the snapshot
+ConfigMap the controller wrote (status.snapshotRef); the decisions come from the campaign's spec.decisions.
+Both reads run as the signed-in person. The snapshot is read only once the campaign has one, and a read
+that fails is reported as snapshotMissing, never as an empty list of grants.
+
+`existing` is every decision on the campaign as it was read: a merge patch replaces an array wholesale,
+so each Approve or Revoke sends the existing decisions back with its own appended. Two reviewers deciding
+in the same moment can therefore lose one of the two decisions (the later write wins). The page shows
+the count, so a lost decision is visible as a grant that is still pending. */}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: access-review-detail
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  api:
+    - name: campaign
+      dependsOn:
+        name: ""
+        iterator: '[ { name: (.name // "") } | select(.name != "") ]'
+      path: ${ "/apis/accessreview.krateo.io/v1alpha1/accessreviewcampaigns/" + .name }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: campaignErr
+    - name: snapshot
+      dependsOn:
+        name: campaign
+        iterator: '[ (.campaign | if type == "array" then .[0] else . end) | select(type == "object") | select((.status.snapshotRef.name // "") != "") | { namespace: .status.snapshotRef.namespace, snapshot: .status.snapshotRef.name } ]'
+      path: ${ "/api/v1/namespaces/" + .namespace + "/configmaps/" + .snapshot }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: snapshotErr
+  filter: |
+    def s: if type == "string" then . else "" end;
+    def n: if type == "number" then . else 0 end;
+    def one: if type == "array" then .[0] else . end;
+    def row($d; $me; $canDecide; $existing; $cname):
+      ($d[.id] // {}) as $dec
+      | { grantId: .id,
+          subject: ((.subjectKind | s) + " " + (.subjectName | s) + (if (.subjectNamespace // "") != "" then " (" + .subjectNamespace + ")" else "" end)),
+          binding: ((.bindingKind | s) + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s)),
+          role: ((.roleRef.kind | s) + " " + (.roleRef.name | s)),
+          reviewer: (.reviewer | s),
+          decision: (($dec.decision | s) | if . == "" then "Pending" else . end),
+          reviewedBy: ($dec.reviewedBy | s),
+          reviewedAt: ($dec.reviewedAt | s),
+          canDecide: (if $canDecide and ($dec.decision // "") == "" then "true" else "false" end),
+          me: $me,
+          existing: $existing,
+          campaignName: $cname };
+    ((.campaign | one) | if type == "object" then . else {} end) as $c
+    | ($c.spec.decisions // []) as $decisions
+    | ([ $decisions[] | { key: (.grantID | s), value: . } ] | from_entries) as $byGrant
+    | ((.username // "") | s) as $me
+    | ((($c.status.phase | s) | if . == "" then "Open" else . end) == "InReview") as $inReview
+    | ($decisions | map({ grantID: (.grantID | s), decision: (.decision | s), reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s), comment: (.comment | s) })) as $slim
+    | (try ((.snapshot | one | .data["grants.json"] | fromjson) // []) catch null) as $grants
+    | ($grants // []) as $g
+    | ([ $g[] | row($byGrant; $me; $inReview; ($slim | tojson); ($c.metadata.name | s)) ]) as $rows
+    | { found: (($c.metadata.name // "") != ""),
+        name: ($c.metadata.name | s),
+        title: ((($c.spec.title | s) | select(. != "")) // ($c.metadata.name | s)),
+        description: ($c.spec.description | s),
+        phase: ((($c.status.phase | s) | if . == "" then "Open" else . end)),
+        deadline: ($c.spec.deadline | s),
+        onExpiry: ((($c.spec.onExpiry | s) | if . == "" then "Keep" else . end)),
+        total: ($c.status.totalGrants | n),
+        decided: ($c.status.decided | n),
+        pendingCount: ($c.status.pending | n),
+        revoked: ($c.status.revoked | n),
+        snapshotMissing: (($c.metadata.name // "") != "" and ($c.status.snapshotRef.name // "") != "" and $grants == null),
+        pending: ($rows | map(select(.decision == "Pending"))),
+        decidedRows: ($rows | map(select(.decision != "Pending"))),
+        manualActions: [ ($c.status.manualActions // [])[] | { grantID: (.grantID | s), reason: (.reason | s) } ] }
+{{- end }}

@@ -118,6 +118,41 @@ other role the revocation is recorded as a manual action
 close) and the campaign still applies every other decision and closes. If
 an assembly renames the capability roles, keep this list in step.
 
+## Running campaigns from the portal
+
+`portal.enabled=true` ships the **Access reviews** page (needs the portal's widget CRDs, `frontend-crds`, in
+the cluster, so it is off by default):
+
+- `/access-reviews`: the campaigns (title, scope, state, decided of total, revoked, deadline) and a
+  **Start review** form (namespaces, cluster-wide bindings, who to review, reviewers, deadline, what happens
+  to grants nobody decided). The form creates the `AccessReviewCampaign` as the signed-in person.
+- `/access-reviews/<campaign>`: the grants of the snapshot, waiting ones with **Approve** and **Revoke**
+  (each asks for confirmation) while the campaign is `InReview`, then the decided ones. A decision is one merge
+  PATCH of `spec.decisions`, sent as the signed-in person; the controller applies a revoke on its next poll.
+
+Everything the page does is done **as the signed-in person**, so that person needs the verbs. `rbac.admin`
+(on by default, also without the portal) grants them to `rbac.admin.groups` (default `admins`) and nobody
+else:
+
+| renders | grants |
+|---|---|
+| ClusterRole `access-review-campaign-admin` + binding | `create`, `get`, `list`, `watch`, `patch` on `accessreviewcampaigns`. No `update`, no `delete`, no status. |
+| Role `access-review-report-reader` + binding, in `portal.storageNamespace` (default `krateo-system`, must exist at install) | `get` on `configmaps` (no list, no watch): the snapshot and evidence ConfigMaps, whose names are `<campaign>-snapshot` and `<campaign>-evidence`. |
+| Role `access-review-page-reader` + binding, with the portal on | `get` on each of the page's widgets and RESTActions by name, and `list` on `flexes` for the sidebar. |
+
+The grants are cluster-scoped, so list platform administrator groups only: `system:*` groups, a wildcard and an
+empty name fail the render, and a tenant group is never bound. `rbac.admin.enabled=false` renders none of it.
+The Start review form creates every campaign with `storageNamespace: <portal.storageNamespace>`.
+
+Two properties of the write path to know:
+
+- **A decision is an array write.** A merge patch replaces `spec.decisions`, so each decision sends the existing
+  ones back with its own appended. Two reviewers deciding in the same moment can lose one decision (the later
+  write wins); the lost one shows up as a grant still waiting.
+- **`reviewedBy` is a label, not proof.** The page fills it with the username snowplow injects, but it travels
+  through the browser. The apiserver's audit record of the `spec.decisions` write names the real caller; rely on
+  that.
+
 ## Audit trail
 
 Every write the controller makes is one OTLP audit record, on

@@ -42,6 +42,15 @@ jobs:
         run: go vet ./...
       - name: helm lint and render every chart
         run: make lint-charts
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: portal page widgets validate against the real widget CRDs, and the RESTAction filters
+        # The page's widgets and the jq the tables read, against the published frontend-crds and recorded-shape
+        # inputs. Pulls the chart anonymously; needs jq (on the runner).
+        run: |
+          python -m pip install pyyaml jsonschema
+          python hack/test-portal.py
       - name: closed values schemas accept the install-time global
         # Helm and chart-inspector inject `global` at install, which no offline render sees:
         # access-review 0.1.7 passed every check above and could not be installed.

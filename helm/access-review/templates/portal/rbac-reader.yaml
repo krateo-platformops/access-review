@@ -1,0 +1,56 @@
+{{- /*
+Read access to the page itself, for rbac.admin.groups only. The sidebar lists the Flexes that carry
+krateo.io/nav-path as the signed-in person, so someone who cannot list Flexes in this namespace has no
+entry, and one who opens the address meets the portal's own denied state because the RESTActions' reads
+fail for them. Tenants hold none of this.
+
+Each widget is granted by name (resourceNames). `list` on flexes cannot be narrowed by name, which is
+what the sidebar needs; the page roots in this namespace are only names and titles.
+*/}}
+{{- if and .Values.portal.enabled .Values.rbac.admin.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "access-review.name" . }}-page-reader
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    verbs: ["list"]
+  {{- range $res := list "flexes" "pageheaders" "tables" "forms" }}
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: [{{ $res | quote }}]
+    resourceNames:
+      {{- range splitList " " (include (printf "access-review.portal.%s" $res) $) }}
+      - {{ . | quote }}
+      {{- end }}
+    verbs: ["get"]
+  {{- end }}
+  - apiGroups: ["templates.krateo.io"]
+    resources: ["restactions"]
+    resourceNames:
+      {{- range splitList " " (include "access-review.portal.restactions" .) }}
+      - {{ . | quote }}
+      {{- end }}
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "access-review.name" . }}-page-reader
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "access-review.name" . }}-page-reader
+subjects:
+  {{- range .Values.rbac.admin.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}

@@ -46,6 +46,16 @@ rbac:
   #   - namespace: tenant-a
   #     names: [app-editor]
   rebindableRoles: []
+  # Who may run campaigns from the portal or the API. The portal submits every write as the signed-in
+  # person, so that person needs the verbs below; nothing is granted to a ServiceAccount on their behalf.
+  # Cluster-scoped grants (a campaign is cluster-scoped and reads RBAC bindings), so list platform
+  # administrator groups only: `system:*` groups and `*` are refused, and a tenant group is never added.
+  admin:
+    # Render the grants below (a ClusterRole and binding for the campaigns, a Role and binding for the
+    # snapshot and evidence ConfigMaps). false renders none of them.
+    enabled: true
+    groups:
+      - admins
 
 # Extra env, e.g. OTEL_ENABLED / OTEL_EXPORTER_OTLP_ENDPOINT for the audit + trace plane:
 # the controller emits audit records only when OTEL_ENABLED is set.
@@ -73,3 +83,18 @@ securityContext:
   capabilities:
     drop:
       - ALL
+
+# The Access reviews portal page: the campaign list, the Start review form, and a campaign's grants with
+# Approve and Revoke. Off by default because it needs the portal's widget CRDs (frontend-crds) in the cluster;
+# turn it on where the portal runs. The page is readable only by rbac.admin.groups.
+portal:
+  enabled: false
+  # Sidebar placement.
+  nav:
+    group: Administration
+    label: Access reviews
+    icon: fa-user-check
+    order: "34"
+  # Namespace the snapshot and evidence ConfigMaps live in. The Start review form creates every campaign
+  # with this storageNamespace, and rbac.admin.groups may `get` ConfigMaps there (and nowhere else).
+  storageNamespace: krateo-system
