@@ -6,7 +6,7 @@ apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:
   name: access-reviews
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     krateo.io/verbose: "true"
 spec:

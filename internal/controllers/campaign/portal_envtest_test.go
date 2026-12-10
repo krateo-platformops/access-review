@@ -169,6 +169,10 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Namespaces first, as a real install orders them: a namespaced object is refused in a namespace that is not there.
+	for i := range o.Namespaces {
+		mustCreate(ctx, t, superuser, &o.Namespaces[i])
+	}
 	for i := range o.ClusterRoles {
 		mustCreate(ctx, t, superuser, &o.ClusterRoles[i])
 	}
@@ -415,6 +419,24 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 	if !denied(alice, "alice", adminGroups, "get", "", "secrets", chartrender.Namespace) {
 		t.Error("admin may get secrets")
 	}
+	// The page lives in its own namespace: admins read it there, tenants do not.
+	const pageNS = "krateo-access-reviews"
+	for _, c := range []struct{ verb, group, resource string }{
+		{"list", "widgets.templates.krateo.io", "flexes"}, {"get", "widgets.templates.krateo.io", "tables"},
+		{"get", "widgets.templates.krateo.io", "forms"}, {"get", "templates.krateo.io", "restactions"},
+	} {
+		if denied(alice, "alice", adminGroups, c.verb, c.group, c.resource, pageNS) {
+			t.Errorf("admin may not %s %s in the page namespace", c.verb, c.resource)
+		}
+	}
+	for _, c := range []struct{ verb, group, resource string }{
+		{"delete", "widgets.templates.krateo.io", "tables"}, {"create", "widgets.templates.krateo.io", "flexes"},
+		{"get", "widgets.templates.krateo.io", "buttons"},
+	} {
+		if !denied(alice, "alice", adminGroups, c.verb, c.group, c.resource, pageNS) {
+			t.Errorf("admin may %s %s in the page namespace: only get/list on the page's own kinds is granted", c.verb, c.resource)
+		}
+	}
 	tenant := []string{"tenant-acme", "system:authenticated"}
 	for _, c := range []struct{ verb, group, resource, ns string }{
 		{"create", "accessreview.krateo.io", "accessreviewcampaigns", ""},
@@ -423,9 +445,10 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 		{"create", "accessreview.krateo.io", "accessreviewdecisions", ""},
 		{"list", "accessreview.krateo.io", "accessreviewdecisions", ""},
 		{"get", "", "configmaps", chartrender.Namespace},
-		{"list", "widgets.templates.krateo.io", "flexes", chartrender.Namespace},
-		{"get", "widgets.templates.krateo.io", "flexes", chartrender.Namespace},
-		{"get", "templates.krateo.io", "restactions", chartrender.Namespace},
+		{"list", "widgets.templates.krateo.io", "flexes", pageNS},
+		{"get", "widgets.templates.krateo.io", "flexes", pageNS},
+		{"get", "widgets.templates.krateo.io", "tables", pageNS},
+		{"get", "templates.krateo.io", "restactions", pageNS},
 	} {
 		if !denied(bob, "bob", tenant, c.verb, c.group, c.resource, c.ns) {
 			t.Errorf("tenant user may %s %s: a tenant gets none of the admin grants", c.verb, c.resource)

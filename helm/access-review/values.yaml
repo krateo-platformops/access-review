@@ -86,9 +86,18 @@ securityContext:
 
 # The Access reviews portal page: the campaign list, the Start review form, and a campaign's grants with
 # Approve and Revoke. Off by default because it needs the portal's widget CRDs (frontend-crds) in the cluster;
-# turn it on where the portal runs. The page is readable only by rbac.admin.groups.
+# turn it on where the portal runs. The page is readable only by portal.readerGroups.
 portal:
   enabled: false
+  # The namespace this chart creates and renders every portal object of the page into (page roots, widgets,
+  # forms, tables and RESTActions). Never the portal shell's namespace, whose Role lets every signed-in tenant
+  # read widgets. Changing it after install orphans the previous namespace. No schema default.
+  namespace: krateo-access-reviews
+  # Groups granted read of the page in portal.namespace (a Role and RoleBinding there). Administrators only; an
+  # empty name, *, system:* and tenants are refused. These read the page; the verbs that run campaigns are
+  # rbac.admin.groups. No schema default.
+  readerGroups:
+    - admins
   # Sidebar placement.
   nav:
     group: Administration

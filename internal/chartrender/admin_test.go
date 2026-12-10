@@ -1,11 +1,13 @@
 package chartrender
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	rbacv1 "k8s.io/api/rbac/v1"
+	"sigs.k8s.io/yaml"
 )
 
 func findCR(o *Objects, name string) *rbacv1.ClusterRole {
@@ -110,7 +112,7 @@ func TestAdminDisabledRendersNothing(t *testing.T) {
 		t.Fatal("campaign-admin rendered with rbac.admin.enabled=false")
 	}
 	for _, r := range o.Roles {
-		if strings.HasPrefix(r.Name, "access-review-report-reader") || strings.HasPrefix(r.Name, "access-review-page-reader") {
+		if strings.HasPrefix(r.Name, "access-review-report-reader") {
 			t.Fatalf("%s rendered with rbac.admin.enabled=false", r.Name)
 		}
 	}
@@ -134,54 +136,196 @@ func TestAdminBroadGroupsAreRefused(t *testing.T) {
 	}
 }
 
-// The page is readable by the same groups and by no one else: the reader Role names each widget and
-// RESTAction, and exists only when the page does.
-func TestPortalPageReaderNamesEachWidget(t *testing.T) {
+// The page lives in a namespace of its own and is readable by portal.readerGroups and by no one else: the
+// portal shell's Role in the release namespace lets every signed-in tenant read widgets, so nothing of the page
+// may render there.
+func TestPortalPageReadGrantIsInThePageNamespace(t *testing.T) {
 	if o := render(t); len(o.Roles) > 0 {
 		for _, r := range o.Roles {
-			if r.Name == "access-review-page-reader" {
-				t.Fatal("page-reader rendered with the portal off (the default)")
+			if strings.HasSuffix(r.Name, "-pages") {
+				t.Fatalf("page Role %s rendered with the portal off (the default)", r.Name)
 			}
 		}
 	}
 	o := render(t, "--set", "portal.enabled=true")
 	var role *rbacv1.Role
 	for i := range o.Roles {
-		if o.Roles[i].Name == "access-review-page-reader" {
+		if o.Roles[i].Name == "admins-read-access-reviews-pages" {
 			role = &o.Roles[i]
+		}
+		if o.Roles[i].Name == "access-review-page-reader" {
+			t.Fatal("the old release-namespace page-reader Role is still rendered")
 		}
 	}
 	if role == nil {
-		t.Fatal("no page-reader Role with portal.enabled=true")
+		t.Fatal("no page read Role with portal.enabled=true")
 	}
-	names := map[string][]string{}
-	for _, r := range role.Rules {
-		if len(r.ResourceNames) == 0 {
-			// The one unnamed rule: list on flexes, which the sidebar needs and a name cannot narrow.
-			if !slices.Equal(r.Verbs, []string{"list"}) || !slices.Equal(r.Resources, []string{"flexes"}) {
-				t.Fatalf("unnamed rule %+v, want only list on flexes", r)
+	if role.Namespace != "krateo-access-reviews" {
+		t.Fatalf("page Role in %q, want krateo-access-reviews", role.Namespace)
+	}
+	want := []rbacv1.PolicyRule{
+		{APIGroups: []string{"widgets.templates.krateo.io"}, Resources: role.Rules[0].Resources, Verbs: []string{"get", "list"}},
+		{APIGroups: []string{"templates.krateo.io"}, Resources: []string{"restactions"}, Verbs: []string{"get"}},
+	}
+	if slices.Contains(role.Rules[0].Resources, "*") {
+		t.Fatal("the page Role grants every widget kind (*): list the kinds the chart renders")
+	}
+	if len(role.Rules) != len(want) {
+		t.Fatalf("rules = %+v, want exactly %+v", role.Rules, want)
+	}
+	for i, r := range role.Rules {
+		if !slices.Equal(r.APIGroups, want[i].APIGroups) || !slices.Equal(r.Resources, want[i].Resources) || !slices.Equal(r.Verbs, want[i].Verbs) || len(r.ResourceNames) != 0 {
+			t.Fatalf("rule %d = %+v, want %+v", i, r, want[i])
+		}
+	}
+	found := false
+	for _, rb := range o.RoleBindings {
+		if rb.RoleRef.Name == role.Name {
+			found = true
+			if rb.Namespace != "krateo-access-reviews" || !slices.Equal(groupsOf(rb.Subjects), []string{"Group/admins"}) {
+				t.Fatalf("page read bound in %q to %v", rb.Namespace, groupsOf(rb.Subjects))
 			}
+		}
+	}
+	if !found {
+		t.Fatal("page read Role has no binding")
+	}
+	moved := render(t, "--set", "portal.enabled=true", "--set", "portal.namespace=pg", "--set-json", `portal.readerGroups=["ops","sre"]`)
+	var names []string
+	for _, rb := range moved.RoleBindings {
+		if rb.Namespace == "pg" {
+			names = append(names, rb.Name)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"ops-read-access-reviews-pages", "sre-read-access-reviews-pages"}) {
+		t.Fatalf("bindings in pg = %v", names)
+	}
+}
+
+// Nothing of the page may render in the release namespace, and every ref resolves inside the rendered set.
+func TestPortalObjectsAreAllInThePageNamespace(t *testing.T) {
+	m, err := Render("--set", "portal.enabled=true")
+	if errors.Is(err, ErrNoHelm) {
+		t.Skip("helm not on PATH")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	type obj struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"metadata"`
+		Spec struct {
+			APIRef *struct{ Name, Namespace string } `json:"apiRef"`
+			Refs   struct {
+				Items []struct {
+					APIVersion string `json:"apiVersion"`
+					Resource   string `json:"resource"`
+					Name       string `json:"name"`
+					Namespace  string `json:"namespace"`
+				} `json:"items"`
+			} `json:"resourcesRefs"`
+		} `json:"spec"`
+	}
+	var all []obj
+	for _, doc := range strings.Split(m, "\n---\n") {
+		var o obj
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil || o.Kind == "" {
 			continue
 		}
-		if !slices.Equal(r.Verbs, []string{"get"}) {
-			t.Fatalf("rule %+v: only get is granted on named widgets", r)
-		}
-		names[r.Resources[0]] = r.ResourceNames
+		all = append(all, o)
 	}
-	for res, want := range map[string][]string{
-		"flexes":      {"page-access-reviews", "page-access-review-detail"},
-		"tables":      {"access-reviews-campaigns", "access-review-grants-pending", "access-review-grants-decided"},
-		"forms":       {"access-reviews-start"},
-		"pageheaders": {"access-reviews-page-header", "access-review-detail-header"},
-		"restactions": {"access-reviews", "access-review-detail"},
-	} {
-		if !slices.Equal(names[res], want) {
-			t.Errorf("%s names = %v, want %v", res, names[res], want)
+	have := map[string]bool{}
+	portal := 0
+	// Least privilege, both ways: the Role names exactly the widget kinds rendered into the page namespace.
+	kinds := map[string]bool{}
+	refRes := map[string]bool{}
+	for _, o := range all {
+		if strings.HasPrefix(o.APIVersion, "widgets.templates.krateo.io/") {
+			kinds[pluralOf(o.Kind)] = true
+		}
+		for _, r := range o.Spec.Refs.Items {
+			if strings.HasPrefix(r.APIVersion, "widgets.templates.krateo.io/") {
+				refRes[r.Resource] = true
+			}
 		}
 	}
-	for _, rb := range o.RoleBindings {
-		if rb.RoleRef.Name == role.Name && !slices.Equal(groupsOf(rb.Subjects), []string{"Group/admins"}) {
-			t.Fatalf("page-reader bound to %v", groupsOf(rb.Subjects))
+	objs, err := Parse(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var granted []string
+	for _, r := range objs.Roles {
+		if r.Name == "admins-read-access-reviews-pages" {
+			granted = r.Rules[0].Resources
+		}
+	}
+	for g := range kinds {
+		if !slices.Contains(granted, g) {
+			t.Errorf("widget kind %s is rendered into the page namespace but not granted: the portal would 403 it", g)
+		}
+	}
+	for _, g := range granted {
+		if !kinds[g] {
+			t.Errorf("Role grants %s but the chart renders no such widget kind", g)
+		}
+	}
+	for r := range refRes {
+		if !slices.Contains(granted, r) {
+			t.Errorf("a ref names resource %s that the Role does not grant", r)
+		}
+	}
+	for _, o := range all {
+		if strings.HasPrefix(o.APIVersion, "widgets.templates.krateo.io/") || strings.HasPrefix(o.APIVersion, "templates.krateo.io/") {
+			portal++
+			if o.Metadata.Namespace != "krateo-access-reviews" {
+				t.Errorf("%s/%s is in %q, want krateo-access-reviews", o.Kind, o.Metadata.Name, o.Metadata.Namespace)
+			}
+			have[o.Metadata.Namespace+"/"+o.Metadata.Name] = true
+		}
+	}
+	if portal < 8 {
+		t.Fatalf("only %d portal objects rendered", portal)
+	}
+	for _, o := range all {
+		if o.Metadata.Namespace == Namespace && (strings.Contains(o.APIVersion, "templates.krateo.io") || o.Kind == "Role" && strings.HasSuffix(o.Metadata.Name, "-pages")) {
+			t.Errorf("%s/%s left in the release namespace", o.Kind, o.Metadata.Name)
+		}
+		if o.Spec.APIRef != nil && !have[o.Spec.APIRef.Namespace+"/"+o.Spec.APIRef.Name] {
+			t.Errorf("%s/%s apiRef %s/%s does not resolve", o.Kind, o.Metadata.Name, o.Spec.APIRef.Namespace, o.Spec.APIRef.Name)
+		}
+		for _, r := range o.Spec.Refs.Items {
+			if strings.HasPrefix(r.APIVersion, "widgets.templates.krateo.io/") && !have[r.Namespace+"/"+r.Name] {
+				t.Errorf("%s/%s ref %s/%s does not resolve", o.Kind, o.Metadata.Name, r.Namespace, r.Name)
+			}
+		}
+	}
+}
+
+// The read grant is administration only: tenants, system groups, a wildcard and an empty name are refused,
+// as is the shell's namespace.
+func TestPortalReaderGroupsAndNamespaceAreRefused(t *testing.T) {
+	for _, g := range []string{"tenants", "system:authenticated", "system:unauthenticated", "system:masters", "*", ""} {
+		if _, err := Render("--set", "portal.enabled=true", "--set-json", `portal.readerGroups=["`+g+`"]`); err == nil {
+			t.Errorf("readerGroups %q accepted", g)
+		} else if errors.Is(err, ErrNoHelm) {
+			t.Skip("helm not on PATH")
+		}
+	}
+	_, err := Render("--set", "portal.enabled=true", "--set-json", `portal.readerGroups=["tenants"]`)
+	if err == nil || !strings.Contains(err.Error(), "portal.readerGroups") || !strings.Contains(err.Error(), "not allowed") {
+		t.Errorf("the refusal of tenants is not clear: %v", err)
+	}
+	if _, err := Render("--set", "portal.enabled=true", "--set-json", `portal.readerGroups=[]`); err == nil {
+		t.Error("an empty readerGroups list accepted")
+	}
+	for _, ns := range []string{"krateo-system", "Not_A_Namespace"} {
+		if _, err := Render("--set", "portal.enabled=true", "--set", "portal.namespace="+ns); err == nil {
+			t.Errorf("portal.namespace %q accepted", ns)
 		}
 	}
 }
@@ -233,4 +377,16 @@ func TestControllerMayOnlyListDecisions(t *testing.T) {
 			t.Fatalf("controller rule on decisions = %+v, want list only", r)
 		}
 	}
+}
+
+// pluralOf is the plural resource name of a widget kind (every kind this chart renders is regular).
+func pluralOf(kind string) string {
+	k := strings.ToLower(kind)
+	switch {
+	case strings.HasSuffix(k, "x"):
+		return k + "es"
+	case strings.HasSuffix(k, "s"):
+		return k
+	}
+	return k + "s"
 }

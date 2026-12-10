@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
@@ -146,6 +147,7 @@ func copyDir(src, dst string) error {
 
 // Objects holds the rendered objects the tests care about.
 type Objects struct {
+	Namespaces          []corev1.Namespace
 	ClusterRoles        []rbacv1.ClusterRole
 	ClusterRoleBindings []rbacv1.ClusterRoleBinding
 	Roles               []rbacv1.Role
@@ -176,6 +178,9 @@ func Parse(manifest string) (*Objects, error) {
 		}
 		var target any
 		switch meta.Kind {
+		case "Namespace":
+			out.Namespaces = append(out.Namespaces, corev1.Namespace{})
+			target = &out.Namespaces[len(out.Namespaces)-1]
 		case "ClusterRole":
 			out.ClusterRoles = append(out.ClusterRoles, rbacv1.ClusterRole{})
 			target = &out.ClusterRoles[len(out.ClusterRoles)-1]

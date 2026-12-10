@@ -3,13 +3,13 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
   name: access-reviews-campaigns
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     krateo.io/verbose: "true"
 spec:
   apiRef:
     name: access-reviews
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.portal.namespace }}
   widgetData:
     allowedResources: []
     size: middle

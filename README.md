@@ -138,7 +138,7 @@ else:
 |---|---|
 | ClusterRole `access-review-campaign-admin` + binding | `create`, `get`, `list`, `watch` on `accessreviewcampaigns` and on `accessreviewdecisions`. No `patch`, no `update`, no `delete`, no status: a decision is not written into the campaign, and is never changed. |
 | Role `access-review-report-reader` + binding, in `portal.storageNamespace` (default `krateo-system`, must exist at install) | `get` on `configmaps` (no list, no watch): the snapshot and evidence ConfigMaps, whose names are `<campaign>-snapshot` and `<campaign>-evidence`. |
-| Role `access-review-page-reader` + binding, with the portal on | `get` on each of the page's widgets and RESTActions by name, and `list` on `flexes` for the sidebar. |
+| Role + RoleBinding `<group>-read-access-reviews-pages` in `portal.namespace`, with the portal on | `get`, `list` on the widgets and `get` on the RESTActions, for each of `portal.readerGroups` (default `admins`; `tenants`, `system:*`, `*` and `""` are refused). Every page object renders in that namespace, which the chart creates, never beside the portal shell, whose Role lets every signed-in tenant read widgets. |
 
 The grants are cluster-scoped, so list platform administrator groups only: `system:*` groups, a wildcard and an
 empty name fail the render, and a tenant group is never bound. `rbac.admin.enabled=false` renders none of it.
