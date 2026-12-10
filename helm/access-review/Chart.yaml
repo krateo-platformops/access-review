@@ -20,3 +20,10 @@ home: https://github.com/krateo-platformops/access-review
 # appVersion against tags in these repos; without it the pin is unresolvable and refused.
 sources:
   - https://github.com/krateo-platformops/access-review
+annotations:
+  # The portal page keys its text (app.access-reviews.*, frontend ui/src/i18n en.json and it.json).
+  krateo.io/requires-frontend: ">= 1.8.198"
+  krateo.io/requires-frontend-reason: "(c) cosmetic: below 1.8.198 the catalog has no app.access-reviews entries, so the page shows its English literals in every language; nothing else changes"
+  # The sibling <field>Key fields, including titleKey on the oneOf options of a Form field (frontend 1.8.193); hack/test-portal.py validates every widget against the CRDs at this floor.
+  krateo.io/requires-frontend-crd: ">= 1.8.193"
+  krateo.io/requires-frontend-crd-reason: "(a) silently pruned field: below 1.8.193 the widget CRDs or the Form do not carry the <field>Key siblings (and the oneOf option titles), so the page shows English only"

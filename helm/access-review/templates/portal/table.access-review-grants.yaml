@@ -41,19 +41,26 @@ spec:
     columns:
       - valueKey: subject
         title: Who
+        titleKey: app.access-reviews.grants-table.column-who
       - valueKey: role
         title: Role
+        titleKey: app.access-reviews.grants-table.column-role
       - valueKey: binding
         title: Granted by
+        titleKey: app.access-reviews.grants-table.column-granted-by
       - valueKey: reviewer
         title: Reviewer
+        titleKey: app.access-reviews.grants-table.column-reviewer
 {{- if eq $kind "decided" }}
       - valueKey: decision
         title: Decision
+        titleKey: app.access-reviews.grants-table.column-decision
       - valueKey: reviewedBy
         title: Decided by
+        titleKey: app.access-reviews.grants-table.column-decided-by
       - valueKey: reviewedAt
         title: Decided
+        titleKey: app.access-reviews.grants-table.column-decided-at
 {{- end }}
     dataSource: []
 {{- if eq $kind "pending" }}
@@ -61,9 +68,11 @@ spec:
     rowActions:
       - actionId: approve
         label: Approve
+        labelKey: app.access-reviews.grants-table.action-approve
         visibleWhenKey: canDecide
       - actionId: revoke
         label: Revoke
+        labelKey: app.access-reviews.grants-table.action-revoke
         danger: true
         visibleWhenKey: canDecide
     actions:
@@ -85,14 +94,22 @@ spec:
           confirmation:
 {{- if eq $verb "approve" }}
             title: Keep this grant?
+            titleKey: app.access-reviews.grants-table.approve-confirm.title
             message: Approving records that this person still needs this access. Nothing changes in the cluster. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
+            messageKey: app.access-reviews.grants-table.approve-confirm.message
             okLabel: Approve
+            okLabelKey: app.access-reviews.grants-table.approve-confirm.ok
           successMessage: Grant approved
+          successMessageKey: app.access-reviews.grants-table.approve-success
 {{- else }}
             title: Revoke this grant?
+            titleKey: app.access-reviews.grants-table.revoke-confirm.title
             message: The person loses this access. Krateo removes them from the role binding within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
+            messageKey: app.access-reviews.grants-table.revoke-confirm.message
             okLabel: Revoke
+            okLabelKey: app.access-reviews.grants-table.revoke-confirm.ok
           successMessage: Revoke recorded. It is applied within a few minutes.
+          successMessageKey: app.access-reviews.grants-table.revoke-success
 {{- end }}
           errorMessage: '${ if (.response.reason // "") == "AlreadyExists" then "This grant already has a decision." else (.response.message // "The decision was not recorded.") end }'
           loading:

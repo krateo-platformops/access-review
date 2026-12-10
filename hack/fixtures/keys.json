@@ -1,0 +1,63 @@
+{
+  "Form/access-reviews-start": {
+    "actions.rest[0].confirmation.messageKey": "app.access-reviews.start-form.confirm.message",
+    "actions.rest[0].confirmation.okLabelKey": "app.access-reviews.start-form.confirm.ok",
+    "actions.rest[0].confirmation.titleKey": "app.access-reviews.start-form.confirm.title",
+    "schema.properties.deadline.descriptionKey": "app.access-reviews.start-form.deadline.description",
+    "schema.properties.deadline.titleKey": "app.access-reviews.start-form.deadline.label",
+    "schema.properties.description.descriptionKey": "app.access-reviews.start-form.purpose.description",
+    "schema.properties.description.titleKey": "app.access-reviews.start-form.purpose.label",
+    "schema.properties.includeClusterRoleBindings.titleKey": "app.access-reviews.start-form.include-cluster-role-bindings.label",
+    "schema.properties.name.descriptionKey": "app.access-reviews.start-form.name.description",
+    "schema.properties.name.titleKey": "app.access-reviews.start-form.name.label",
+    "schema.properties.namespaces.descriptionKey": "app.access-reviews.start-form.namespaces.description",
+    "schema.properties.namespaces.titleKey": "app.access-reviews.start-form.namespaces.label",
+    "schema.properties.onExpiry.oneOf[0].titleKey": "app.access-reviews.start-form.on-expiry.keep.title",
+    "schema.properties.onExpiry.oneOf[1].titleKey": "app.access-reviews.start-form.on-expiry.revoke.title",
+    "schema.properties.onExpiry.titleKey": "app.access-reviews.start-form.on-expiry.label",
+    "schema.properties.reviewers.descriptionKey": "app.access-reviews.start-form.reviewers.description",
+    "schema.properties.reviewers.titleKey": "app.access-reviews.start-form.reviewers.label",
+    "schema.properties.subjectKinds.descriptionKey": "app.access-reviews.start-form.subject-kinds.description",
+    "schema.properties.subjectKinds.titleKey": "app.access-reviews.start-form.subject-kinds.label",
+    "schema.properties.title.descriptionKey": "app.access-reviews.start-form.title.description",
+    "schema.properties.title.titleKey": "app.access-reviews.start-form.title.label"
+  },
+  "PageHeader/access-reviews-page-header": {
+    "subtitleKey": "app.access-reviews.header.subtitle",
+    "titleKey": "app.access-reviews.header.title"
+  },
+  "Table/access-review-grants-decided": {
+    "columns[0].titleKey": "app.access-reviews.grants-table.column-who",
+    "columns[1].titleKey": "app.access-reviews.grants-table.column-role",
+    "columns[2].titleKey": "app.access-reviews.grants-table.column-granted-by",
+    "columns[3].titleKey": "app.access-reviews.grants-table.column-reviewer",
+    "columns[4].titleKey": "app.access-reviews.grants-table.column-decision",
+    "columns[5].titleKey": "app.access-reviews.grants-table.column-decided-by",
+    "columns[6].titleKey": "app.access-reviews.grants-table.column-decided-at"
+  },
+  "Table/access-review-grants-pending": {
+    "actions.rest[0].confirmation.messageKey": "app.access-reviews.grants-table.approve-confirm.message",
+    "actions.rest[0].confirmation.okLabelKey": "app.access-reviews.grants-table.approve-confirm.ok",
+    "actions.rest[0].confirmation.titleKey": "app.access-reviews.grants-table.approve-confirm.title",
+    "actions.rest[0].successMessageKey": "app.access-reviews.grants-table.approve-success",
+    "actions.rest[1].confirmation.messageKey": "app.access-reviews.grants-table.revoke-confirm.message",
+    "actions.rest[1].confirmation.okLabelKey": "app.access-reviews.grants-table.revoke-confirm.ok",
+    "actions.rest[1].confirmation.titleKey": "app.access-reviews.grants-table.revoke-confirm.title",
+    "actions.rest[1].successMessageKey": "app.access-reviews.grants-table.revoke-success",
+    "columns[0].titleKey": "app.access-reviews.grants-table.column-who",
+    "columns[1].titleKey": "app.access-reviews.grants-table.column-role",
+    "columns[2].titleKey": "app.access-reviews.grants-table.column-granted-by",
+    "columns[3].titleKey": "app.access-reviews.grants-table.column-reviewer",
+    "rowActions[0].labelKey": "app.access-reviews.grants-table.action-approve",
+    "rowActions[1].labelKey": "app.access-reviews.grants-table.action-revoke"
+  },
+  "Table/access-reviews-campaigns": {
+    "columns[0].titleKey": "app.access-reviews.campaigns-table.column-campaign",
+    "columns[1].titleKey": "app.access-reviews.campaigns-table.column-scope",
+    "columns[2].titleKey": "app.access-reviews.campaigns-table.column-state",
+    "columns[3].titleKey": "app.access-reviews.campaigns-table.column-decided",
+    "columns[4].titleKey": "app.access-reviews.campaigns-table.column-revoked",
+    "columns[5].titleKey": "app.access-reviews.campaigns-table.column-deadline",
+    "columns[6].titleKey": "app.access-reviews.campaigns-table.column-on-expiry"
+  }
+}
