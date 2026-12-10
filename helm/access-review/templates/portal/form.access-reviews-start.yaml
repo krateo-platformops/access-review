@@ -14,7 +14,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: access-reviews-start
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     krateo.io/verbose: "true"
 spec:

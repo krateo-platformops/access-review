@@ -1,0 +1,68 @@
+{{- /*
+The namespace every portal object of this chart lives in (the page root and its widgets, forms,
+tables and RESTActions), and who may read it.
+
+Why not the release namespace: the portal shell's own Role there grants the signed-in tenants
+get/list on every widget and get on every RESTAction, so a page rendered beside the shell is
+visible to everyone who can sign in. The sidebar lists the page roots the CALLER may list, per
+namespace, so the page gets a namespace of its own and the read grant below is the only way in.
+A group absent from portal.readerGroups cannot list the page root, so the entry never renders,
+and a deep link meets a 403 from the widget read.
+
+A Helm release cannot create the namespace it is installed into, so the release stays where it
+is and only the portal objects render here. Write targets and the controllers are NOT here and
+are unchanged.
+*/}}
+{{- if .Values.portal.enabled }}
+{{- $ns := .Values.portal.namespace }}
+{{- if or (eq $ns .Release.Namespace) (eq $ns "krateo-system") }}
+{{- fail (printf "portal.namespace: %q is the portal shell's namespace (or the release namespace). The shell's Role there lets every signed-in tenant read widgets and RESTActions, so an administration page must not render there. Use a namespace of its own." $ns) }}
+{{- end }}
+{{- range $g := .Values.portal.readerGroups }}
+{{- if or (eq $g "") (eq $g "*") (hasPrefix "system:" $g) (eq $g "tenants") }}
+{{- fail (printf "portal.readerGroups: %q is not allowed. These pages are administration: list platform administrator groups only, never tenants, a wildcard, an empty name or a system:* group (system:authenticated included)." $g) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    krateo.io/page-set: access-reviews
+{{- range $g := .Values.portal.readerGroups }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $g }}-read-access-reviews-pages
+  namespace: {{ $ns }}
+rules:
+- apiGroups:
+  - widgets.templates.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - restactions
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $g }}-read-access-reviews-pages
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $g }}-read-access-reviews-pages
+subjects:
+- kind: Group
+  name: {{ $g | quote }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}

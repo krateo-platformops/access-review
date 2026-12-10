@@ -53,6 +53,10 @@ jobs:
           python hack/test-portal.py
       - name: portal page text is keyed and the keys are pinned
         run: python hack/test-keys.py
+      - name: page placement end to end on kind (tenants denied, admins allowed, with a control)
+        run: |
+          kind create cluster --name page-placement --kubeconfig "$RUNNER_TEMP/kind.kubeconfig"
+          KUBECONFIG="$RUNNER_TEMP/kind.kubeconfig" hack/e2e-page-rbac.sh
       - name: closed values schemas accept the install-time global
         # Helm and chart-inspector inject `global` at install, which no offline render sees:
         # access-review 0.1.7 passed every check above and could not be installed.

@@ -5,13 +5,13 @@ one campaign, its grants waiting for a decision (while it is InReview) and the d
 has a sidebar entry (krateo.io/nav-*); the second is reached from a row.
 
 Visibility: the sidebar lists the Flexes the signed-in person may list, and every read here is as that person,
-so the page exists only for rbac.admin.groups (rbac-reader.yaml). No gating of its own is needed.
+so the page exists only for portal.readerGroups (portal.namespace.yaml). No gating of its own is needed.
 */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:
   name: access-reviews-page-header
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
 spec:
   resourcesRefs:
     items: []
@@ -27,7 +27,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
 metadata:
   name: page-access-reviews
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     krateo.io/nav-path: /access-reviews
     krateo.io/nav-label: {{ .Values.portal.nav.label | quote }}
@@ -46,20 +46,20 @@ spec:
       - resourceRefId: start
   resourcesRefs:
     items:
-      - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: access-reviews-page-header, namespace: {{ .Release.Namespace }}}
-      - {id: campaigns, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-reviews-campaigns, namespace: {{ .Release.Namespace }}}
-      - {id: start, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: access-reviews-start, namespace: {{ .Release.Namespace }}}
+      - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: access-reviews-page-header, namespace: {{ .Values.portal.namespace }}}
+      - {id: campaigns, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-reviews-campaigns, namespace: {{ .Values.portal.namespace }}}
+      - {id: start, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: access-reviews-start, namespace: {{ .Values.portal.namespace }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:
   name: access-review-detail-header
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
 spec:
   keyExtras: [name]
   apiRef:
     name: access-review-detail
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.portal.namespace }}
   resourcesRefs:
     items: []
   widgetData:
@@ -79,7 +79,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
 metadata:
   name: page-access-review-detail
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     krateo.io/nav-path: /access-reviews/{name}
     krateo.io/nav-order: "935"
@@ -88,7 +88,7 @@ spec:
   keyExtras: [name]
   apiRef:
     name: access-review-detail
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.portal.namespace }}
   widgetData:
     allowedResources: [pageheaders, tables]
     vertical: true
@@ -103,7 +103,7 @@ spec:
            + (if ((.decidedRows // []) | length) > 0 then [ { resourceRefId: "decided" } ] else [] end) }
   resourcesRefs:
     items:
-      - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: access-review-detail-header, namespace: {{ .Release.Namespace }}}
-      - {id: pending, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-pending, namespace: {{ .Release.Namespace }}}
-      - {id: decided, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-decided, namespace: {{ .Release.Namespace }}}
+      - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: access-review-detail-header, namespace: {{ .Values.portal.namespace }}}
+      - {id: pending, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-pending, namespace: {{ .Values.portal.namespace }}}
+      - {id: decided, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-decided, namespace: {{ .Values.portal.namespace }}}
 {{- end }}
