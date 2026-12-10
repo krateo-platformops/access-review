@@ -16,7 +16,7 @@ import jsonschema, yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHART = os.path.join(ROOT, "helm", "access-review")
-CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION", "1.8.190")
+CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION", "1.8.193")
 GROUP = "widgets.templates.krateo.io"
 fails = []
 

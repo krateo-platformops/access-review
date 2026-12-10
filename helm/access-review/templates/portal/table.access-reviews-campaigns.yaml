@@ -20,18 +20,25 @@ spec:
     columns:
       - valueKey: title
         title: Campaign
+        titleKey: app.access-reviews.campaigns-table.column-campaign
       - valueKey: scope
         title: Scope
+        titleKey: app.access-reviews.campaigns-table.column-scope
       - valueKey: phase
         title: State
+        titleKey: app.access-reviews.campaigns-table.column-state
       - valueKey: progress
         title: Decided
+        titleKey: app.access-reviews.campaigns-table.column-decided
       - valueKey: revoked
         title: Revoked
+        titleKey: app.access-reviews.campaigns-table.column-revoked
       - valueKey: deadline
         title: Deadline
+        titleKey: app.access-reviews.campaigns-table.column-deadline
       - valueKey: onExpiry
         title: On expiry
+        titleKey: app.access-reviews.campaigns-table.column-on-expiry
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource

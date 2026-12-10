@@ -17,7 +17,11 @@ spec:
     items: []
   widgetData:
     title: {{ .Values.portal.nav.label | quote }}
+{{- if eq .Values.portal.nav.label "Access reviews" }}
+    titleKey: app.access-reviews.header.title
+{{- end }}
     subtitle: Re-certify who holds which role bindings. Start a review, then approve or revoke each grant.
+    subtitleKey: app.access-reviews.header.subtitle
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex

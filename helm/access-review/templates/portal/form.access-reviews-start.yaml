@@ -28,31 +28,42 @@ spec:
         name:
           type: string
           title: Campaign name
+          titleKey: app.access-reviews.start-form.name.label
           description: Lowercase letters, digits and dashes. It cannot be changed afterwards.
+          descriptionKey: app.access-reviews.start-form.name.description
           pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
           maxLength: 63
         title:
           type: string
           title: Title
+          titleKey: app.access-reviews.start-form.title.label
           description: Shown on the list and kept in the evidence report.
+          descriptionKey: app.access-reviews.start-form.title.description
         description:
           type: string
           title: Purpose
+          titleKey: app.access-reviews.start-form.purpose.label
           description: Why this review is run. Kept in the evidence report.
+          descriptionKey: app.access-reviews.start-form.purpose.description
         namespaces:
           type: array
           title: Namespaces to review
+          titleKey: app.access-reviews.start-form.namespaces.label
           description: Leave empty to review the bindings of every namespace.
+          descriptionKey: app.access-reviews.start-form.namespaces.description
           items:
             type: string
         includeClusterRoleBindings:
           type: boolean
           title: Include cluster-wide bindings
+          titleKey: app.access-reviews.start-form.include-cluster-role-bindings.label
           default: false
         subjectKinds:
           type: array
           title: Who to review
+          titleKey: app.access-reviews.start-form.subject-kinds.label
           description: Users and groups by default. Add service accounts to review those too.
+          descriptionKey: app.access-reviews.start-form.subject-kinds.description
           default: [User, Group]
           items:
             type: string
@@ -60,19 +71,31 @@ spec:
         reviewers:
           type: array
           title: Reviewers
+          titleKey: app.access-reviews.start-form.reviewers.label
           description: Usernames. Grants are shared out among them. At least one.
+          descriptionKey: app.access-reviews.start-form.reviewers.description
           minItems: 1
           items:
             type: string
         deadline:
           type: string
           title: Deadline
+          titleKey: app.access-reviews.start-form.deadline.label
           description: 'When the campaign closes, as an RFC 3339 time, for example 2026-12-31T23:59:59Z. Leave empty for none.'
+          descriptionKey: app.access-reviews.start-form.deadline.description
         onExpiry:
           type: string
           title: At the deadline, grants nobody decided are
+          titleKey: app.access-reviews.start-form.on-expiry.label
           default: Keep
           enum: [Keep, Revoke]
+          oneOf:
+            - const: Keep
+              title: kept
+              titleKey: app.access-reviews.start-form.on-expiry.keep.title
+            - const: Revoke
+              title: revoked
+              titleKey: app.access-reviews.start-form.on-expiry.revoke.title
     submitActionId: start-review
     actions:
       rest:
@@ -83,8 +106,11 @@ spec:
           errorMessage: '${ .response.message // "The review was not started." }'
           confirmation:
             title: Start this review?
+            titleKey: app.access-reviews.start-form.confirm.title
             message: Krateo takes a snapshot of the matching role bindings. Reviewers then approve or revoke each grant, and revoked grants are removed from the cluster. Revoking is not undone by the review.
+            messageKey: app.access-reviews.start-form.confirm.message
             okLabel: Start review
+            okLabelKey: app.access-reviews.start-form.confirm.ok
           headers:
             - 'Content-Type: application/json'
           payloadToOverride:
