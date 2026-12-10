@@ -29,6 +29,11 @@ metadata:
   name: {{ $ns }}
   labels:
     krateo.io/page-set: access-reviews
+{{- /* Exactly the widget kinds (plural resource names) this chart renders into the namespace, never `*`: a grant
+over every widget kind would also cover kinds the page does not use. A new widget kind in a template must be
+added here; the render test fails both ways (a kind rendered but not listed would 403 in the portal, a kind
+listed but not rendered is a grant for nothing). */}}
+{{- $widgetKinds := list "flexes" "forms" "pageheaders" "tables" }}
 {{- range $g := .Values.portal.readerGroups }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -40,7 +45,9 @@ rules:
 - apiGroups:
   - widgets.templates.krateo.io
   resources:
-  - '*'
+{{- range $widgetKinds }}
+  - {{ . }}
+{{- end }}
   verbs:
   - get
   - list

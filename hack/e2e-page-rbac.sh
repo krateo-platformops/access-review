@@ -43,7 +43,7 @@ helm template "$REL" "$CHART" -n "$SHELLNS" "${VALUES[@]}" > "$S/render.yaml" ||
 python3 -I - "$S/render.yaml" "$S/crds.yaml" "$S/objects.tsv" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-plural = lambda k: k.lower() + ("es" if k.endswith("x") else "" if k.endswith("s") else "s")
+plural = lambda k: {"Listy": "listies"}.get(k) or k.lower() + ("es" if k.endswith("x") else "" if k.endswith("s") else "s")
 builtin = ("v1", "rbac.authorization.k8s.io/v1")
 crds, rows, seen = [], [], set()
 for d in docs:

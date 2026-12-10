@@ -164,8 +164,11 @@ func TestPortalPageReadGrantIsInThePageNamespace(t *testing.T) {
 		t.Fatalf("page Role in %q, want krateo-access-reviews", role.Namespace)
 	}
 	want := []rbacv1.PolicyRule{
-		{APIGroups: []string{"widgets.templates.krateo.io"}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
+		{APIGroups: []string{"widgets.templates.krateo.io"}, Resources: role.Rules[0].Resources, Verbs: []string{"get", "list"}},
 		{APIGroups: []string{"templates.krateo.io"}, Resources: []string{"restactions"}, Verbs: []string{"get"}},
+	}
+	if slices.Contains(role.Rules[0].Resources, "*") {
+		t.Fatal("the page Role grants every widget kind (*): list the kinds the chart renders")
 	}
 	if len(role.Rules) != len(want) {
 		t.Fatalf("rules = %+v, want exactly %+v", role.Rules, want)
@@ -238,6 +241,44 @@ func TestPortalObjectsAreAllInThePageNamespace(t *testing.T) {
 	}
 	have := map[string]bool{}
 	portal := 0
+	// Least privilege, both ways: the Role names exactly the widget kinds rendered into the page namespace.
+	kinds := map[string]bool{}
+	refRes := map[string]bool{}
+	for _, o := range all {
+		if strings.HasPrefix(o.APIVersion, "widgets.templates.krateo.io/") {
+			kinds[pluralOf(o.Kind)] = true
+		}
+		for _, r := range o.Spec.Refs.Items {
+			if strings.HasPrefix(r.APIVersion, "widgets.templates.krateo.io/") {
+				refRes[r.Resource] = true
+			}
+		}
+	}
+	objs, err := Parse(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var granted []string
+	for _, r := range objs.Roles {
+		if r.Name == "admins-read-access-reviews-pages" {
+			granted = r.Rules[0].Resources
+		}
+	}
+	for g := range kinds {
+		if !slices.Contains(granted, g) {
+			t.Errorf("widget kind %s is rendered into the page namespace but not granted: the portal would 403 it", g)
+		}
+	}
+	for _, g := range granted {
+		if !kinds[g] {
+			t.Errorf("Role grants %s but the chart renders no such widget kind", g)
+		}
+	}
+	for r := range refRes {
+		if !slices.Contains(granted, r) {
+			t.Errorf("a ref names resource %s that the Role does not grant", r)
+		}
+	}
 	for _, o := range all {
 		if strings.HasPrefix(o.APIVersion, "widgets.templates.krateo.io/") || strings.HasPrefix(o.APIVersion, "templates.krateo.io/") {
 			portal++
@@ -336,4 +377,16 @@ func TestControllerMayOnlyListDecisions(t *testing.T) {
 			t.Fatalf("controller rule on decisions = %+v, want list only", r)
 		}
 	}
+}
+
+// pluralOf is the plural resource name of a widget kind (every kind this chart renders is regular).
+func pluralOf(kind string) string {
+	k := strings.ToLower(kind)
+	switch {
+	case strings.HasSuffix(k, "x"):
+		return k + "es"
+	case strings.HasSuffix(k, "s"):
+		return k
+	}
+	return k + "s"
 }
