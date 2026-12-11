@@ -102,6 +102,9 @@ portal:
   nav:
     group: Administration
     label: Access reviews
+    # i18n catalog keys for the label and group above, which stay as the fallback.
+    labelKey: app.access-reviews.header.title
+    groupKey: app.portal.nav-group.administration
     icon: fa-user-check
     order: "34"
   # Namespace the snapshot and evidence ConfigMaps live in. The Start review form creates every campaign

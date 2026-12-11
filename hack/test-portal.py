@@ -108,6 +108,9 @@ for name in ("access-review-grants-pending",):
 form = by[("Form", "access-reviews-start")]["spec"]["resourcesRefs"]["items"]
 check(len(form) == 1 and form[0]["verb"] == "POST" and "namespace" not in form[0] and form[0]["resource"] == "accessreviewcampaigns", "Start review POSTs a campaign, cluster-scoped")
 check(by[("Flex", "page-access-reviews")]["metadata"]["annotations"]["krateo.io/nav-path"] == "/access-reviews", "list page is in the sidebar at /access-reviews")
+_nav = by[("Flex", "page-access-reviews")]["metadata"]["annotations"]
+check(_nav.get("krateo.io/nav-label-key") == "app.access-reviews.header.title"
+      and _nav.get("krateo.io/nav-group-key") == "app.portal.nav-group.administration", "sidebar entry carries nav-label-key and nav-group-key for translation")
 check("krateo.io/nav-label" not in by[("Flex", "page-access-review-detail")]["metadata"]["annotations"], "the detail page has no sidebar entry")
 for a in by[("Table", "access-review-grants-pending")]["spec"]["widgetData"]["rowActions"]:
     check(a.get("visibleWhenKey") == "canDecide", f"row action {a['actionId']} is shown only where canDecide is true")

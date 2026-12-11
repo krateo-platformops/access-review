@@ -32,6 +32,8 @@ metadata:
     krateo.io/nav-path: /access-reviews
     krateo.io/nav-label: {{ .Values.portal.nav.label | quote }}
     krateo.io/nav-group: {{ .Values.portal.nav.group | quote }}
+    krateo.io/nav-label-key: {{ .Values.portal.nav.labelKey | quote }}
+    krateo.io/nav-group-key: {{ .Values.portal.nav.groupKey | quote }}
     krateo.io/nav-icon: {{ .Values.portal.nav.icon | quote }}
     krateo.io/nav-order: {{ .Values.portal.nav.order | quote }}
     krateo.io/verbose: "true"
