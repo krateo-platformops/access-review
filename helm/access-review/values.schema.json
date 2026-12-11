@@ -315,6 +315,14 @@
               "type": "string",
               "minLength": 1
             },
+            "labelKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "groupKey": {
+              "type": "string",
+              "minLength": 1
+            },
             "icon": {
               "type": "string",
               "minLength": 1
