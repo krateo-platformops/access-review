@@ -42,6 +42,13 @@ lint-charts: ## helm lint and render every chart (access-review, access-review-c
 	    helm lint --strict "$$tmp/$$n" && helm template "$$n" "$$tmp/$$n" >/dev/null || exit 1; \
 	  done
 
+.PHONY: test-charts
+test-charts: ## helm unittest on the access-review chart (group strings in object names and subjects); needs the helm-unittest plugin
+	@tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	  cp -R helm/access-review "$$tmp/access-review"; \
+	  sed -i.bak 's/CHART_VERSION/0.0.0/g' "$$tmp/access-review/Chart.yaml" "$$tmp/access-review/values.yaml"; \
+	  helm unittest "$$tmp/access-review"
+
 .PHONY: test-portal
 test-portal: ## portal page: widgets against the real widget CRDs, and the RESTAction jq filters (needs helm, jq, python3 + pyyaml + jsonschema)
 	python3 hack/test-portal.py

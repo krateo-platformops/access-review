@@ -19,7 +19,7 @@ are unchanged.
 {{- fail (printf "portal.namespace: %q is the portal shell's namespace (or the release namespace). The shell's Role there lets every signed-in tenant read widgets and RESTActions, so an administration page must not render there. Use a namespace of its own." $ns) }}
 {{- end }}
 {{- range $g := .Values.portal.readerGroups }}
-{{- if or (eq $g "") (eq $g "*") (hasPrefix "system:" $g) (eq $g "tenants") }}
+{{- if or (eq $g "") (eq $g "*") (hasPrefix "system:" $g) (has $g $.Values.portal.tenantGroups) }}
 {{- fail (printf "portal.readerGroups: %q is not allowed. These pages are administration: list platform administrator groups only, never tenants, a wildcard, an empty name or a system:* group (system:authenticated included)." $g) }}
 {{- end }}
 {{- end }}
@@ -35,11 +35,15 @@ added here; the render test fails both ways (a kind rendered but not listed woul
 listed but not rendered is a grant for nothing). */}}
 {{- $widgetKinds := list "flexes" "forms" "pageheaders" "tables" }}
 {{- range $g := .Values.portal.readerGroups }}
+{{- $name := printf "%s%s" (include "access-review.groupName" $g) "-read-access-reviews-pages" }}
+{{- if gt (len $name) 253 }}
+{{- fail (printf "portal.readerGroups: the object name %q derived from %q is longer than the 253 characters a Role name allows" $name $g) }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $g }}-read-access-reviews-pages
+  name: {{ $name }}
   namespace: {{ $ns }}
 rules:
 - apiGroups:
@@ -61,12 +65,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $g }}-read-access-reviews-pages
+  name: {{ $name }}
   namespace: {{ $ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $g }}-read-access-reviews-pages
+  name: {{ $name }}
 subjects:
 - kind: Group
   name: {{ $g | quote }}

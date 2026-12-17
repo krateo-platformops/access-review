@@ -1,0 +1,160 @@
+suite: portal.namespace group names (access-review)
+templates:
+  - templates/portal.namespace.yaml
+tests:
+  - it: renders the legal group name unchanged (default)
+    set:
+      portal.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 2
+      - equal:
+          path: subjects[0].name
+          value: admins
+        documentIndex: 2
+  - it: derives a legal object name from a full-path group and keeps the subject verbatim
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["/acme/dev", "admins"]
+    asserts:
+      - equal:
+          path: metadata.name
+          value: acme-dev-efbac2ff-read-access-reviews-pages
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: acme-dev-efbac2ff-read-access-reviews-pages
+        documentIndex: 2
+      - equal:
+          path: roleRef.name
+          value: acme-dev-efbac2ff-read-access-reviews-pages
+        documentIndex: 2
+      - equal:
+          path: subjects[0].name
+          value: /acme/dev
+        documentIndex: 2
+      - equal:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 3
+  - it: shortens a 70 character path to 40 sanitised characters plus the hash
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["/platform/engineering/department-of-long-names/team-alpha/sub-team-xyz"]
+    asserts:
+      - equal:
+          path: metadata.name
+          value: platform-engineering-department-of-long-e39b0bac-read-access-reviews-pages
+        documentIndex: 1
+      - matchRegex:
+          path: metadata.name
+          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+        documentIndex: 1
+      - equal:
+          path: subjects[0].name
+          value: /platform/engineering/department-of-long-names/team-alpha/sub-team-xyz
+        documentIndex: 2
+  - it: refuses a configured tenant group, which defaults to tenants
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["tenants"]
+    asserts:
+      - failedTemplate:
+          errorPattern: is not allowed
+  - it: refuses the full-path tenant group once it is configured
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["/tenants"]
+      portal.tenantGroups: ["/tenants"]
+    asserts:
+      - failedTemplate:
+          errorPattern: is not allowed
+  - it: accepts the full-path group as a reader while only the plain tenants group is configured
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["/tenants"]
+    asserts:
+      - hasDocuments:
+          count: 3
+  - it: dual window, renders both forms of a group as separate subjects with distinct names
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["admins", "/admins"]
+    asserts:
+      - hasDocuments:
+          count: 5
+      - equal:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 1
+      - equal:
+          path: subjects[0].name
+          value: admins
+        documentIndex: 2
+      - notEqual:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 3
+      - matchRegex:
+          path: metadata.name
+          pattern: ^admins-40bbcd59-read-access-reviews-pages$
+        documentIndex: 3
+      - equal:
+          path: subjects[0].name
+          value: /admins
+        documentIndex: 4
+  - it: dual window, refuses both forms of the tenant group
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["/tenants"]
+      portal.tenantGroups: ["tenants", "/tenants"]
+    asserts:
+      - failedTemplate:
+          errorPattern: is not allowed
+  - it: dual window, refuses the bare form when only listed in tenantGroups pair
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["tenants"]
+      portal.tenantGroups: ["tenants", "/tenants"]
+    asserts:
+      - failedTemplate:
+          errorPattern: is not allowed
+  - it: canonical vectors
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["admins", "/admins", "/acme/dev", "/a-b", "/a/b", "/Acme/Dev", "/äöü"]
+    asserts:
+      - equal:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: admins-40bbcd59-read-access-reviews-pages
+        documentIndex: 3
+      - equal:
+          path: metadata.name
+          value: acme-dev-efbac2ff-read-access-reviews-pages
+        documentIndex: 5
+      - equal:
+          path: metadata.name
+          value: a-b-590bb8f6-read-access-reviews-pages
+        documentIndex: 7
+      - equal:
+          path: metadata.name
+          value: a-b-662b7b62-read-access-reviews-pages
+        documentIndex: 9
+      - equal:
+          path: metadata.name
+          value: acme-dev-3adbc4e4-read-access-reviews-pages
+        documentIndex: 11
+      - equal:
+          path: metadata.name
+          value: g-b89339fa-read-access-reviews-pages
+        documentIndex: 13
