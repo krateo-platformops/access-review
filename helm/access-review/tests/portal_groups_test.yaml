@@ -82,3 +82,46 @@ tests:
     asserts:
       - hasDocuments:
           count: 3
+  - it: dual window, renders both forms of a group as separate subjects with distinct names
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["admins", "/admins"]
+    asserts:
+      - hasDocuments:
+          count: 5
+      - equal:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 1
+      - equal:
+          path: subjects[0].name
+          value: admins
+        documentIndex: 2
+      - notEqual:
+          path: metadata.name
+          value: admins-read-access-reviews-pages
+        documentIndex: 3
+      - matchRegex:
+          path: metadata.name
+          pattern: ^admins-[0-9a-f]{8}-read-access-reviews-pages$
+        documentIndex: 3
+      - equal:
+          path: subjects[0].name
+          value: /admins
+        documentIndex: 4
+  - it: dual window, refuses both forms of the tenant group
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["/tenants"]
+      portal.tenantGroups: ["tenants", "/tenants"]
+    asserts:
+      - failedTemplate:
+          errorPattern: is not allowed
+  - it: dual window, refuses the bare form when only listed in tenantGroups pair
+    set:
+      portal.enabled: true
+      portal.readerGroups: ["tenants"]
+      portal.tenantGroups: ["tenants", "/tenants"]
+    asserts:
+      - failedTemplate:
+          errorPattern: is not allowed
