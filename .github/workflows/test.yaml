@@ -44,7 +44,7 @@ jobs:
         run: make lint-charts
       - name: group strings in object names and subjects (helm unittest)
         run: |
-          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3 --verify=false
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3
           make test-charts
       - uses: actions/setup-python@v7
         with:
