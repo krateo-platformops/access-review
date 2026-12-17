@@ -35,7 +35,10 @@ added here; the render test fails both ways (a kind rendered but not listed woul
 listed but not rendered is a grant for nothing). */}}
 {{- $widgetKinds := list "flexes" "forms" "pageheaders" "tables" }}
 {{- range $g := .Values.portal.readerGroups }}
-{{- $name := printf "%s%s" (include "access-review.groupName" (dict "group" $g "reserve" 26)) "-read-access-reviews-pages" }}
+{{- $name := printf "%s%s" (include "access-review.groupName" $g) "-read-access-reviews-pages" }}
+{{- if gt (len $name) 253 }}
+{{- fail (printf "portal.readerGroups: the object name %q derived from %q is longer than the 253 characters a Role name allows" $name $g) }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
