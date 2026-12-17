@@ -98,6 +98,10 @@ portal:
   # rbac.admin.groups. No schema default.
   readerGroups:
     - admins
+  # The tenant groups refused as readers of this administration page. Set it to the exact group strings the token
+  # carries ("/tenants" when groups are full paths).
+  tenantGroups:
+    - tenants
   # Sidebar placement.
   nav:
     group: Administration

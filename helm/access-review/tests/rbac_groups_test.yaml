@@ -1,0 +1,20 @@
+suite: campaign admin grants carry full-path groups verbatim as subjects
+templates:
+  - templates/rbac-admin.yaml
+tests:
+  - it: binds rbac.admin.groups, slashes included, in both bindings
+    set:
+      rbac.admin.groups: ["/acme/admins", "admins"]
+    asserts:
+      - equal:
+          path: subjects[0].name
+          value: /acme/admins
+        documentIndex: 1
+      - equal:
+          path: subjects[1].name
+          value: admins
+        documentIndex: 1
+      - equal:
+          path: subjects[0].name
+          value: /acme/admins
+        documentIndex: 3

@@ -336,6 +336,18 @@
         "storageNamespace": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+        },
+        "tenantGroups": {
+          "type": "array",
+          "uniqueItems": true,
+          "default": [
+            "tenants"
+          ],
+          "description": "The tenant groups refused as readers of this administration page (with an explicit message from the chart template). Set it to the exact group strings the token carries, for example \"/tenants\" when groups are full paths.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
