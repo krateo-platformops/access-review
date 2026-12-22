@@ -130,6 +130,30 @@ the cluster, so it is off by default):
   (each asks for confirmation) while the campaign is `InReview`, then the decided ones. A decision is one new
   `AccessReviewDecision`, created as the signed-in person; the controller applies a revoke on its next poll.
 
+Once a campaign is `Closed`, the same page shows its **report**:
+
+- A warning at the top when any revocation could not be applied ("N revocations couldn't be applied and need a
+  person"), with who still holds the access and what to do. It reads `status.manualActions`.
+- One table with the outcome of every grant, in words: approved and kept, revoked, "nobody decided: kept" or
+  "nobody decided: revoked" (by `onExpiry`), or "revoke not applied: needs a person", with who decided, when,
+  the comment and the reason. The table has the portal's own export (csv, json, pdf), a readable copy. The
+  pending list is gone once the campaign is closed.
+- The report's **sha256** (the annotation `accessreview.krateo.io/sha256` on the ConfigMap), and the one command
+  that prints the hash of the ConfigMap's own text, for an auditor to compare:
+  `kubectl -n <storageNamespace> get configmap <campaign>-evidence -o jsonpath='{.data.evidence\.json}' | sha256sum`.
+  Under it, closed by default, the report's text for reading, in a code block. It is shown as code on purpose:
+  it holds text that people without admin rights choose (a subject's name, a comment), and the Markdown widget
+  renders images and links, so shown as Markdown it would load an address of their choice in an administrator's
+  browser. For the same reason the page offers no Download of it: the widget's download would carry the code
+  fence and so never hash to the checksum. The page cannot compute the hash itself; it compares the two copies the
+  controller recorded (the annotation and `status.evidenceSHA256`) and says so when they differ, when the report
+  cannot be read, or when the campaign names none. It never shows an empty table without saying why.
+- The report holds the reviewers' comments and the usernames of the people reviewed, in free text. They are
+  shown to everybody who may read the page (`portal.readerGroups`). Reading the ConfigMap itself is a separate
+  grant (`rbac.admin.groups`): a reader outside it is told the report could not be read.
+- The report is one key of one ConfigMap, so the apiserver's 1 MiB limit applies to it: a very large
+  review (long names make a grant bigger) does not fit. Split it by namespaces.
+
 Everything the page does is done **as the signed-in person**, so that person needs the verbs. `rbac.admin`
 (on by default, also without the portal) grants them to `rbac.admin.groups` (default `admins`) and nobody
 else:

@@ -1,0 +1,147 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+What the detail page says about the evidence report and about revocations that were not applied.
+
+  access-review-manual-alert   a warning at the top when any revocation could not be applied (status.manualActions)
+  access-review-report-alert   an error when the campaign is Closed and the report is unreadable, or the two copies
+                               of its checksum (the ConfigMap's annotation and status.evidenceSHA256) differ
+  access-review-report-info    the checksum, when the campaign closed, and how to compare it
+  access-review-report-json    the report's text, in a FENCED code block (see below), for reading
+  access-review-report-collapse  holds the last one, closed, so the raw JSON does not take over the page
+
+All read access-review-detail; none writes. The checksum is compared by the person, not computed here: jq has no
+sha256.
+
+WHY A FENCE AND NO DOWNLOAD. The Markdown widget renders images, links and <a href> anchors (frontend
+ui/src/widgets/Markdown/Markdown.tsx and remarkHtmlAnchors.ts; raw HTML is not rendered, and the only filter is
+react-markdown's URL-protocol one). The report holds text people without admin rights choose: a subject's name,
+a comment. Shown as Markdown, a subject named ![x](https://host/a.png) would make an administrator's browser load
+that image, and a link could pass for ours. So the text is shown inside a fenced code block, whose content is
+literal, with a fence longer than any run of backticks in it, and no line of the JSON can begin with a backtick.
+The widget's Download gives the markdown string, which would then carry the fence, so it is not offered: the
+exact file is the ConfigMap's own text (the command in access-review-report-info). Replace this with Download of
+the bare text when the Markdown widget has a plain-text option.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-manual-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: Some revocations could not be applied
+    description: ""
+    type: warning
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: title
+      expression: >-
+        ${ (.manualCount // 0) as $n
+           | ($n | tostring) + (if $n == 1 then " revocation couldn't be applied and needs a person" else " revocations couldn't be applied and need a person" end) }
+    - forPath: description
+      expression: >-
+        ${ "The people below were decided to lose access but still hold it. The reason says what to do." }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-report-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: The report could not be shown
+    description: ""
+    type: error
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: title
+      expression: >-
+        ${ if .reportState == "unreadable" then "The report of this campaign could not be read"
+           elif .reportState == "mismatch" then "The checksum of the report does not match"
+           else "" end }
+    - forPath: description
+      expression: >-
+        ${ if .reportState == "unreadable" then "The campaign is closed, but its report ConfigMap could not be read (or understood) by you. What the page shows below is the decisions only. Ask an administrator, who can read the ConfigMap directly."
+           elif .reportState == "mismatch" then "The checksum recorded on the report (" + (if .reportSha == "" then "none" else .reportSha end) + ") and the one recorded in the campaign's status (" + (if .reportStatusSha == "" then "none" else .reportStatusSha end) + ") are not the same. Do not rely on this report until an administrator has looked at it."
+           else "" end }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Markdown
+metadata:
+  name: access-review-report-info
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    markdown: ""
+    tone: secondary
+  widgetDataTemplate:
+    - forPath: markdown
+      expression: >-
+        ${ "**Report** closed " + (if .reportClosedAt == "" then "at an unknown time" else .reportClosedAt end) + ". " + .reportSummary + ".\n\n"
+           + "**sha256** `" + (if .reportSha == "" then "none recorded" else .reportSha end) + "`\n\n"
+           + (if (.reportRef.name // "") == "" then "" else
+              "To compare, get the exact text and hash it: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. It must print this value. The text below is for reading, and the table's own export is a readable copy: neither hashes to it." end) }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Markdown
+metadata:
+  name: access-review-report-json
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    markdown: ""
+  widgetDataTemplate:
+    - forPath: markdown
+      expression: >-
+        ${ (.reportPayload // "") as $p
+           | if $p == "" then "" else
+             ([ $p | match("`+"; "g") | .length ] | (max // 0)) as $run
+             | ([ range(if $run < 3 then 3 else $run + 1 end) | "`" ] | join("")) as $fence
+             | $fence + "json\n" + $p + "\n" + $fence end }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Collapse
+metadata:
+  name: access-review-report-collapse
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  resourcesRefs:
+    items:
+      - {id: report-json, apiVersion: widgets.templates.krateo.io/v1beta1, resource: markdowns, verb: GET, name: access-review-report-json, namespace: {{ .Values.portal.namespace }}}
+  widgetData:
+    allowedResources: [markdowns]
+    ghost: true
+    defaultActiveKey: []
+    items:
+      - key: report
+        label: Report as recorded (JSON, for reading)
+        labelKey: app.access-reviews.report.collapse-label
+        extra: closed by default; the exact file is the ConfigMap's own text
+        extraKey: app.access-reviews.report.collapse-extra
+        resourceRefId: report-json
+{{- end }}

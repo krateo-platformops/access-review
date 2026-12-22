@@ -1,0 +1,77 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+The outcome of every grant of a CLOSED campaign, from the evidence report the controller wrote (reportRows of the
+access-review-detail RESTAction). Outcome says what happened to the grant in words, including the grants nobody
+decided ("Nobody decided: kept" or "Nobody decided: revoked", by the campaign's onExpiry) and the revocations the
+controller could not apply ("Revoke not applied: needs a person"). The comment and the reason are the report's
+own free text and are shown to everybody who may read this page.
+
+exportable: the Table's own export (csv, json or pdf) re-reads this widget as the viewer. That is a readable copy
+for people. It is NOT the file the checksum covers: that is the report's own text, offered by the Markdown widget
+access-review-report-json, byte for byte.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: access-review-outcomes
+  namespace: {{ .Values.portal.namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    fitContent: true
+    exportable: true
+    pagination:
+      defaultPageSize: 20
+    columns:
+      - valueKey: subject
+        title: Who
+        titleKey: app.access-reviews.grants-table.column-who
+      - valueKey: role
+        title: Role
+        titleKey: app.access-reviews.grants-table.column-role
+      - valueKey: binding
+        title: Granted by
+        titleKey: app.access-reviews.grants-table.column-granted-by
+      - valueKey: reviewer
+        title: Reviewer
+        titleKey: app.access-reviews.grants-table.column-reviewer
+      - valueKey: outcome
+        title: Outcome
+        titleKey: app.access-reviews.outcomes-table.column-outcome
+      - valueKey: reviewedBy
+        title: Decided by
+        titleKey: app.access-reviews.grants-table.column-decided-by
+      - valueKey: reviewedAt
+        title: Decided
+        titleKey: app.access-reviews.grants-table.column-decided-at
+      - valueKey: comment
+        title: Comment
+        titleKey: app.access-reviews.outcomes-table.column-comment
+      - valueKey: reason
+        title: Why it needs a person
+        titleKey: app.access-reviews.outcomes-table.column-reason
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def dash: if . == "" then "—" else . end;
+           [ (.reportRows // [])[] | [
+               cell("subject"; .subject),
+               cell("role"; .role),
+               cell("binding"; .binding),
+               cell("reviewer"; (.reviewer | dash)),
+               cell("outcome"; .outcome),
+               cell("reviewedBy"; (.reviewedBy | dash)),
+               cell("reviewedAt"; (.reviewedAt | dash)),
+               cell("comment"; (.comment | dash)),
+               cell("reason"; (.reason | dash))
+           ] ] }
+{{- end }}

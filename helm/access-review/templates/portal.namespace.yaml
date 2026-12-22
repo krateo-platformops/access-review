@@ -33,7 +33,7 @@ metadata:
 over every widget kind would also cover kinds the page does not use. A new widget kind in a template must be
 added here; the render test fails both ways (a kind rendered but not listed would 403 in the portal, a kind
 listed but not rendered is a grant for nothing). */}}
-{{- $widgetKinds := list "flexes" "forms" "pageheaders" "tables" }}
+{{- $widgetKinds := list "alerts" "collapses" "flexes" "forms" "markdowns" "pageheaders" "tables" }}
 {{- range $g := .Values.portal.readerGroups }}
 {{- $name := printf "%s%s" (include "access-review.groupName" $g) "-read-access-reviews-pages" }}
 {{- if gt (len $name) 253 }}
