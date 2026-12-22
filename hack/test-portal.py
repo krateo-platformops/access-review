@@ -68,7 +68,7 @@ def strict(schema):
     return schema
 
 widgets = [d for d in docs if d["apiVersion"].startswith(GROUP)]
-check(len(widgets) == 15, f"fifteen widgets rendered (2 Flex, 2 PageHeader, 5 Table, 1 Form, 2 Alert, 2 Markdown, 1 Collapse; got {len(widgets)}): " + ", ".join(sorted(f'{d["kind"]}/{d["metadata"]["name"]}' for d in widgets)))
+check(len(widgets) == 16, f"sixteen widgets rendered (2 Flex, 2 PageHeader, 5 Table, 1 Form, 3 Alert, 2 Markdown, 1 Collapse; got {len(widgets)}): " + ", ".join(sorted(f'{d["kind"]}/{d["metadata"]["name"]}' for d in widgets)))
 for d in widgets:
     key = (d["kind"], d["apiVersion"].split("/")[1])
     if key not in schemas:
@@ -294,5 +294,19 @@ check(sha in info and "sha256sum" in info, "the checksum is shown next to the re
 col = md["access-review-report-collapse"]["spec"]["widgetData"]
 check(col["items"][0].get("labelKey") and col.get("defaultActiveKey") == [] and col["items"][0]["resourceRefId"] == "report-json", "the raw JSON sits in a Collapse that starts closed")
 check(md["access-review-outcomes"]["spec"]["widgetData"].get("exportable") is True, "the outcome table can be exported")
+
+# A campaign the controller says cannot go on (its review is too large): the reason is the first thing on the page.
+blocked_reason = "this review has 1400 grants in scope, and the report that records it would be about 1363 KiB. Split the review into smaller ones"
+camp_b = campaign("Open"); camp_b["status"] = {"phase": "Open", "blockedReason": blocked_reason}
+d_b = jq(f, {"campaign": camp_b, "decisions": {"items": []}, "username": "carol"})
+check(d_b["blocked"] == blocked_reason, "the controller's reason is passed on as it is")
+check(page(d_b) == ["header", "blocked-alert"], "a blocked campaign shows the reason first, then nothing it has not got")
+check(jq_bytes(tmpl(md["access-review-blocked-alert"], "description"), d_b).decode() == blocked_reason, "the alert says the reason in the controller's words")
+check(md["access-review-blocked-alert"]["spec"]["widgetData"]["type"] == "error", "the reason is an error alert")
+check(read("carol")["blocked"] == "" and "blocked-alert" not in page(read("carol")), "an ordinary campaign shows no such alert")
+camp_c = closed_campaign(); camp_c["status"]["blockedReason"] = "x"
+check(page(read_closed(camp_c))[:2] == ["header", "blocked-alert"], "the reason comes before everything else on any campaign")
+lst_b = jq(ra["access-reviews"]["spec"]["filter"], {"campaigns": {"items": [{"metadata": {"name": "b", "creationTimestamp": "2026-01-01T00:00:00Z"}, "spec": {}, "status": {"phase": "Open", "blockedReason": "too large"}}]}})
+check(lst_b["campaigns"][0]["phase"] == "Open (blocked)", "the list says a blocked campaign is blocked")
 
 sys.exit(1 if fails else 0)

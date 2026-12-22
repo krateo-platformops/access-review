@@ -29,7 +29,7 @@ spec:
         scope: scope,
         deadline: (.spec.deadline | s),
         onExpiry: ((.spec.onExpiry | s) | if . == "" then "Keep" else . end),
-        phase: ((.status.phase | s) | if . == "" then "Open" else . end),
+        phase: (((.status.phase | s) | if . == "" then "Open" else . end) + (if (.status.blockedReason | s) != "" then " (blocked)" else "" end)),
         total: (.status.totalGrants | n),
         decided: (.status.decided | n),
         revoked: (.status.revoked | n),

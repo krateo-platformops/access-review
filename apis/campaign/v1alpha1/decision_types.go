@@ -32,7 +32,8 @@ type AccessReviewDecisionSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	ReviewedBy string `json:"reviewedBy"`
 
-	// Comment: optional reviewer justification (kept in the evidence report).
+	// Comment: optional reviewer justification (kept in the evidence report). At most 256 characters.
+	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Comment string `json:"comment,omitempty"`
 }

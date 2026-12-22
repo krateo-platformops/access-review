@@ -1,4 +1,7 @@
 {
+  "Alert/access-review-blocked-alert": {
+    "titleKey": "app.access-reviews.blocked-alert.title"
+  },
   "Collapse/access-review-report-collapse": {
     "items[0].extraKey": "app.access-reviews.report.collapse-extra",
     "items[0].labelKey": "app.access-reviews.report.collapse-label"
