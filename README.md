@@ -141,11 +141,17 @@ Once a campaign is `Closed`, the same page shows its **report**:
 - The report's **sha256** (the annotation `accessreview.krateo.io/sha256` on the ConfigMap), and the one command
   that prints the hash of the ConfigMap's own text, for an auditor to compare:
   `kubectl -n <storageNamespace> get configmap <campaign>-evidence -o jsonpath='{.data.evidence\.json}' | sha256sum`.
-  Under it, closed by default, the report's text for reading, in a code block. It is shown as code on purpose:
-  it holds text that people without admin rights choose (a subject's name, a comment), and the Markdown widget
-  renders images and links, so shown as Markdown it would load an address of their choice in an administrator's
-  browser. For the same reason the page offers no Download of it: the widget's download would carry the code
-  fence and so never hash to the checksum. The page cannot compute the hash itself; it compares the two copies the
+  Under it, closed by default, the report's text, in one of two forms. The text holds what people without admin
+  rights choose (a subject's name, a comment), and the Markdown widget renders images and links, so shown as
+  Markdown it would load an address of their choice in an administrator's browser. With a portal at frontend
+  1.8.232 or later the widget is set `plain`: the text is shown as text, nothing in it is interpreted, and **Copy**
+  and **Download** (a `.json` file) give the string unchanged, so the downloaded file's sha256 is the checksum shown
+  (the kubectl command is the second way to the same hash). On an older portal the Markdown widget has no `plain`
+  field, and the apiserver would drop it without an error, so the chart looks the widget's CRD up when it renders
+  and, when the CRD has no `plain` (or is absent, or there is no cluster to ask, as in an offline `helm template`),
+  shows the text in a code block instead, with no Download, and the page says so in one line. A text in a code
+  block is literal, but its Download would carry the fence and never hash to the checksum. The page cannot compute
+  the hash itself; it compares the two copies the
   controller recorded (the annotation and `status.evidenceSHA256`) and says so when they differ, when the report
   cannot be read, or when the campaign names none. It never shows an empty table without saying why.
 - The report holds the reviewers' comments and the usernames of the people reviewed, in free text. They are

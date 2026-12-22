@@ -93,3 +93,33 @@ Argument: the group string.
 {{- printf "%s-%s" (default "g" $s) (sha256sum $g | trunc 8) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Whether the portal's Markdown widget can show a text as it is: prints "true" when the cluster has the widget CRD and
+EVERY served version of it declares spec.widgetData.plain, and prints nothing in every other case.
+
+Why this is looked up. A field the CRD does not declare is dropped by the apiserver without an error, so on a portal
+older than frontend 1.8.232 a Markdown widget written with `plain: true` is stored WITHOUT it, and the report text
+would be rendered as Markdown (images, links), which the fenced form exists to prevent. An annotation cannot stop that.
+So the chart takes the plain form only when it has seen the field in the CRD, and takes the fenced form when the CRD
+has no such field, when the CRD is absent, and when there is no cluster to ask (`helm template` offline, and
+`helm install --dry-run=client`, where `lookup` returns nothing). The fenced form is the default for that reason.
+*/}}
+{{- define "access-review.markdownPlain" -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "markdowns.widgets.templates.krateo.io" -}}
+{{- $ok := false -}}
+{{- if $crd -}}
+{{- $served := 0 -}}
+{{- $withPlain := 0 -}}
+{{- range $v := (dig "spec" "versions" (list) $crd) -}}
+{{- if $v.served -}}
+{{- $served = add1 $served -}}
+{{- if hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" "widgetData" "properties" (dict) $v) "plain" -}}
+{{- $withPlain = add1 $withPlain -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (gt $served 0) (eq $served $withPlain) -}}{{- $ok = true -}}{{- end -}}
+{{- end -}}
+{{- if $ok -}}true{{- end -}}
+{{- end }}
