@@ -1,4 +1,5 @@
 {
+  "app.access-reviews.blocked-alert.title": "This review cannot go on",
   "app.access-reviews.campaigns-table.column-campaign": "Campaign",
   "app.access-reviews.campaigns-table.column-deadline": "Deadline",
   "app.access-reviews.campaigns-table.column-decided": "Decided",

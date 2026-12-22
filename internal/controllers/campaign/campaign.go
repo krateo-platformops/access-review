@@ -48,6 +48,11 @@ const (
 
 	reasonRevocationNeedsManualAction plumbingevent.Reason = "RevocationNeedsManualAction"
 
+	// The review is too large for its report to be recorded: refused when the snapshot would be taken, or, for a
+	// campaign that was already running, when the finished report does not fit.
+	reasonReviewTooLarge plumbingevent.Reason = "ReviewTooLarge"
+	reasonReportTooLarge plumbingevent.Reason = "ReportTooLarge"
+
 	actionSnapshotGrants plumbingevent.Action = "SnapshotGrants"
 	actionRevokeGrant    plumbingevent.Action = "RevokeGrant"
 	actionCloseCampaign  plumbingevent.Action = "CloseCampaign"
@@ -211,7 +216,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}
 	if snapCM == nil {
 		cr.Status.Phase = campaignv1alpha1.PhaseOpen
-		cr.SetConditions(commonv1.Unavailable().WithMessage("campaign open: snapshot of grants-in-scope pending"))
+		msg := "campaign open: snapshot of grants-in-scope pending"
+		if cr.Status.BlockedReason != "" {
+			msg = "campaign open: snapshot not taken, " + cr.Status.BlockedReason
+		}
+		cr.SetConditions(commonv1.Unavailable().WithMessage(msg))
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
 			ResourceUpToDate: false,
@@ -258,6 +267,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 			return reconciler.ExternalObservation{}, fmt.Errorf("cannot parse evidence configmap %s/%s: %w", evCM.Namespace, evCM.Name, err)
 		}
 		cr.Status.Phase = campaignv1alpha1.PhaseClosed
+		cr.Status.BlockedReason = ""
 		cr.Status.EvidenceRef = &campaignv1alpha1.ObjectRef{Namespace: evCM.Namespace, Name: evCM.Name}
 		cr.Status.ClosedAt = ptr.To(evCM.CreationTimestamp)
 		cr.Status.EvidenceSHA256 = evCM.Annotations[report.ChecksumAnnotation]
@@ -302,7 +312,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}
 
 	if decided == total || expired {
-		cr.SetConditions(commonv1.Unavailable().WithMessage("review complete: evidence report pending" + manual))
+		msg := "review complete: evidence report pending"
+		if cr.Status.BlockedReason != "" {
+			msg = "review complete: evidence report cannot be recorded, " + cr.Status.BlockedReason
+		}
+		cr.SetConditions(commonv1.Unavailable().WithMessage(msg + manual))
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
 			ResourceUpToDate: false,
@@ -523,6 +537,22 @@ func (e *external) takeSnapshot(ctx context.Context, cr *campaignv1alpha1.Access
 	}
 	assignReviewers(cr.Spec.Reviewers, grants)
 
+	// Refuse, before anyone has reviewed anything, a review whose finished report would not fit in a ConfigMap.
+	// Not an error: an error is retried with a growing back-off and says nothing to the person who started the
+	// review. The reason is on the campaign's status, which the page shows, and the check is made again at the
+	// poll interval, so a review that has been made smaller (or a limit that was wrong) moves on by itself.
+	check, err := report.CheckSize(evidenceBase(cr, e.now()), grants)
+	if err != nil {
+		return fmt.Errorf("cannot estimate the size of the report: %w", err)
+	}
+	if !check.OK() {
+		cr.Status.BlockedReason = check.Message()
+		e.log.Info("Review refused: its report would not fit in a ConfigMap", "grants", check.InScope, "fit", check.Fit)
+		e.rec.Event(cr, plumbingevent.Warning(reasonReviewTooLarge, actionSnapshotGrants, errors.New(check.Message())))
+		return nil
+	}
+	cr.Status.BlockedReason = ""
+
 	payload, err := report.MarshalGrants(grants)
 	if err != nil {
 		return fmt.Errorf("cannot serialize snapshot: %w", err)
@@ -729,6 +759,18 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	if err != nil {
 		return fmt.Errorf("cannot serialize evidence report: %w", err)
 	}
+	if !report.FitsConfigMap(payload) {
+		// A campaign that was already running when the size check came in (or whose comments are longer than
+		// the check allows for) can get here. Retrying would never help: say why on the status instead.
+		cr.Status.BlockedReason = fmt.Sprintf("the report of this review is %d KiB and a ConfigMap holds at most %d KiB, so it cannot be recorded "+
+			"and the campaign cannot close. The decisions made and the revocations applied stand, and the snapshot and every AccessReviewDecision stay as the record. "+
+			"Keep this campaign as the record. To get a report, review the same scope again in smaller parts, split by namespaces or by who is reviewed",
+			(len(payload)+1023)/1024, report.MaxConfigMapBytes/1024)
+		e.log.Info("Evidence report does not fit in a ConfigMap", "bytes", len(payload), "grants", len(grants))
+		e.rec.Event(cr, plumbingevent.Warning(reasonReportTooLarge, actionCloseCampaign, errors.New(cr.Status.BlockedReason)))
+		return nil
+	}
+	cr.Status.BlockedReason = ""
 
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -788,15 +830,15 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	return nil
 }
 
-// buildEvidence computes the final outcome of every grant of the snapshot.
-// manual maps the grant id of each revocation left to a human to its reason.
-func buildEvidence(cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, now time.Time, manual map[string]string) *report.Evidence {
+// evidenceBase is the part of an evidence report that does not depend on the decisions: the campaign's title,
+// description, reviewers and dates. The size check at the snapshot builds its estimate on the same header.
+func evidenceBase(cr *campaignv1alpha1.AccessReviewCampaign, now time.Time) report.Evidence {
 	reviewers := make([]string, 0, len(cr.Spec.Reviewers))
 	for _, r := range cr.Spec.Reviewers {
 		reviewers = append(reviewers, r.Name)
 	}
 
-	ev := &report.Evidence{
+	ev := report.Evidence{
 		Campaign:    cr.Name,
 		Title:       cr.Spec.Title,
 		Description: cr.Spec.Description,
@@ -814,6 +856,14 @@ func buildEvidence(cr *campaignv1alpha1.AccessReviewCampaign, grants []report.Gr
 		ev.Deadline = cr.Spec.Deadline.UTC().Format(time.RFC3339)
 	}
 
+	return ev
+}
+
+// buildEvidence computes the final outcome of every grant of the snapshot.
+// manual maps the grant id of each revocation left to a human to its reason.
+func buildEvidence(cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, now time.Time, manual map[string]string) *report.Evidence {
+	base := evidenceBase(cr, now)
+	ev := &base
 	ev.Summary.TotalGrants = len(grants)
 	for _, g := range grants {
 		item := report.EvidenceGrant{GrantRecord: g}

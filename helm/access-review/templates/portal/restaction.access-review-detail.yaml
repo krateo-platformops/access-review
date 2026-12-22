@@ -8,7 +8,18 @@ A decision is its own AccessReviewDecision object (created once, never changed),
 at the same moment cannot overwrite one another. The page counts a decision only as the controller does: its
 reviewedBy must be the reviewer assigned to the grant (admission makes reviewedBy the requester). A
 decision from anyone else is not shown as decided. Decisions written into the campaign itself
-(spec.decisions) are shown too. */}}
+(spec.decisions) are shown too.
+
+BLOCKED. status.blockedReason is the controller saying why a campaign cannot go on: its review is too large for its
+report to be recorded (the snapshot is then not taken), or the finished report does not fit in a ConfigMap. It is
+passed on as it is, in `blocked`, and the page puts it first.
+
+THE REPORT. Once the campaign is Closed the controller has written an immutable evidence ConfigMap
+(status.evidenceRef) and recorded its sha256 both as an annotation on it and in status.evidenceSHA256. It is read
+here like the snapshot, as the signed-in person. reportState says what the page may claim: none (not closed),
+ok (read, and the annotation equals the status), mismatch (read, but the two checksums differ or one is empty)
+or unreadable (closed, and the ConfigMap could not be read or parsed). The raw text of evidence.json is passed on
+untouched as reportPayload. The filter cannot hash it (jq has no sha256); see report.yaml for how it is shown. */}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:
@@ -124,6 +135,7 @@ spec:
         pending: ($rows | map(select(.decision == "Pending"))),
         decidedRows: ($rows | map(select(.decision != "Pending"))),
         manualActions: [ ($c.status.manualActions // [])[] | { grantID: (.grantID | s), reason: (.reason | s) } ],
+        blocked: ($c.status.blockedReason | s),
         manualCount: (($c.status.manualActions // []) | length),
         manualRows: [ ($c.status.manualActions // [])[] | { grantId: (.grantID | s), subject: (($subjects[(.grantID | s)]) // (.grantID | s)), reason: (.reason | s) } ],
         closed: $closed,

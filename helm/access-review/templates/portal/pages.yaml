@@ -105,6 +105,7 @@ spec:
         ${ (.closed // false) as $closed
            | ((.reportRows // []) | length > 0) as $hasReport
            | [ { resourceRefId: "header" } ]
+           + (if (.blocked // "") != "" then [ { resourceRefId: "blocked-alert" } ] else [] end)
            + (if (.manualCount // 0) > 0 then [ { resourceRefId: "manual-alert" }, { resourceRefId: "manual-actions" } ] else [] end)
            + (if $closed and ((.reportState // "none") != "ok") then [ { resourceRefId: "report-alert" } ] else [] end)
            + (if $closed and $hasReport then [ { resourceRefId: "outcomes" } ] else [] end)
@@ -116,6 +117,7 @@ spec:
       - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: access-review-detail-header, namespace: {{ .Values.portal.namespace }}}
       - {id: pending, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-pending, namespace: {{ .Values.portal.namespace }}}
       - {id: decided, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-decided, namespace: {{ .Values.portal.namespace }}}
+      - {id: blocked-alert, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: access-review-blocked-alert, namespace: {{ .Values.portal.namespace }}}
       - {id: manual-alert, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: access-review-manual-alert, namespace: {{ .Values.portal.namespace }}}
       - {id: manual-actions, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-manual-actions, namespace: {{ .Values.portal.namespace }}}
       - {id: report-alert, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: access-review-report-alert, namespace: {{ .Values.portal.namespace }}}

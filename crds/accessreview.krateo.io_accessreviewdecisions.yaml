@@ -76,7 +76,8 @@ spec:
                 type: string
               comment:
                 description: 'Comment: optional reviewer justification (kept in the
-                  evidence report).'
+                  evidence report). At most 256 characters.'
+                maxLength: 256
                 type: string
               decision:
                 description: 'Decision: Approve keeps the grant, Revoke removes it.'

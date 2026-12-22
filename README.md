@@ -151,8 +151,20 @@ Once a campaign is `Closed`, the same page shows its **report**:
 - The report holds the reviewers' comments and the usernames of the people reviewed, in free text. They are
   shown to everybody who may read the page (`portal.readerGroups`). Reading the ConfigMap itself is a separate
   grant (`rbac.admin.groups`): a reader outside it is told the report could not be read.
-- The report is one key of one ConfigMap, so the apiserver's 1 MiB limit applies to it: a very large
-  review (long names make a grant bigger) does not fit. Split it by namespaces.
+- The report is one key of one ConfigMap, so the apiserver's 1 MiB limit applies to it. A report costs about
+  700 bytes per grant with short names and about 1.9 KiB with names at the Kubernetes limits (measured, see
+  `internal/report/size_test.go`), so a review of about a thousand grants is near it. When the snapshot would be
+  taken the controller estimates the finished report, with room for a comment on every grant, and refuses a review
+  that would use more than 80% of the limit, before anyone has reviewed anything. The reason is in
+  `status.blockedReason` and in the condition, and the page shows it first ("This review cannot go on": how many
+  grants are in scope, how many fit, and to split the review: by namespaces, by who is reviewed, or the cluster-wide
+  bindings on their own); the list says "Open (blocked)". It is
+  not an error, so it is not retried with back-off: the check is repeated at the poll interval and the campaign
+  moves on by itself once it fits. A campaign that was already running, or whose comments are longer than the
+  estimate allows for, and whose finished report does not fit, is handled the same way: nothing is created, the
+  campaign stays open and `status.blockedReason` says so. Keep such a campaign as the record (its snapshot and
+  every decision stay), and review the same scope again in smaller parts. Revocations are applied before the
+  report is attempted, including those of grants nobody decided at an `onExpiry: Revoke` deadline. A comment is at most 256 characters.
 
 Everything the page does is done **as the signed-in person**, so that person needs the verbs. `rbac.admin`
 (on by default, also without the portal) grants them to `rbac.admin.groups` (default `admins`) and nobody

@@ -2,6 +2,7 @@
 {{- /*
 What the detail page says about the evidence report and about revocations that were not applied.
 
+  access-review-blocked-alert  an error first of all when status.blockedReason is set: the campaign cannot go on, and why
   access-review-manual-alert   a warning at the top when any revocation could not be applied (status.manualActions)
   access-review-report-alert   an error when the campaign is Closed and the report is unreadable, or the two copies
                                of its checksum (the ConfigMap's annotation and status.evidenceSHA256) differ
@@ -22,6 +23,28 @@ The widget's Download gives the markdown string, which would then carry the fenc
 exact file is the ConfigMap's own text (the command in access-review-report-info). Replace this with Download of
 the bare text when the Markdown widget has a plain-text option.
 */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-blocked-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: This review cannot go on
+    titleKey: app.access-reviews.blocked-alert.title
+    description: ""
+    type: error
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: description
+      expression: '${ .blocked // "" }'
+---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Alert
 metadata:

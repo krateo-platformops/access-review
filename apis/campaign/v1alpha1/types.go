@@ -111,6 +111,8 @@ type ReviewDecision struct {
 	ReviewedAt *metav1.Time `json:"reviewedAt,omitempty"`
 
 	// Comment: optional reviewer justification (kept in the evidence report).
+	// At most 256 characters, so that the size of the finished report can be bounded.
+	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Comment string `json:"comment,omitempty"`
 }
@@ -240,6 +242,13 @@ type AccessReviewCampaignStatus struct {
 
 	// EvidenceRef: reference to the ConfigMap holding the evidence report.
 	EvidenceRef *ObjectRef `json:"evidenceRef,omitempty"`
+
+	// BlockedReason: why the campaign cannot go on, in words for the person who started it. Set when the review is
+	// too large for its report to be recorded (the snapshot is then not taken, or the finished report does not fit
+	// in a ConfigMap); cleared when the campaign moves on. The controller does not retry in a loop: it re-checks at
+	// its poll interval.
+	// +optional
+	BlockedReason string `json:"blockedReason,omitempty"`
 
 	// EvidenceSHA256: sha256 checksum of the evidence report payload.
 	EvidenceSHA256 string `json:"evidenceSHA256,omitempty"`

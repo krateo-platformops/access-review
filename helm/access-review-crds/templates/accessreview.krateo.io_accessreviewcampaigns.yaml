@@ -96,8 +96,10 @@ spec:
                     applied by the controller: Revoke deletes the grant, Approve keeps it.
                   properties:
                     comment:
-                      description: 'Comment: optional reviewer justification (kept
-                        in the evidence report).'
+                      description: |-
+                        Comment: optional reviewer justification (kept in the evidence report).
+                        At most 256 characters, so that the size of the finished report can be bounded.
+                      maxLength: 256
                       type: string
                     decision:
                       description: 'Decision: the reviewer decision.'
@@ -263,6 +265,13 @@ spec:
               approved:
                 description: 'Approved: number of grants approved (kept).'
                 type: integer
+              blockedReason:
+                description: |-
+                  BlockedReason: why the campaign cannot go on, in words for the person who started it. Set when the review is
+                  too large for its report to be recorded (the snapshot is then not taken, or the finished report does not fit
+                  in a ConfigMap); cleared when the campaign moves on. The controller does not retry in a loop: it re-checks at
+                  its poll interval.
+                type: string
               closedAt:
                 description: 'ClosedAt: when the campaign closed.'
                 format: date-time
