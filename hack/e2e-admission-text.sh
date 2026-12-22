@@ -50,8 +50,19 @@ if echo "$out2" | grep -qE "$PLANT_CAMP|$PLANT_GRANT"; then fail "a value is in 
 if echo "$out" | grep -qE "$PLANT_WHO|$PLANT_CAMP|$PLANT_GRANT|kubernetes-admin"; then fail "a value is in the refusal: $out"; else pass "no planted value, no requester name in the refusal"; fi
 
 # Control: the previous texts.
-sed -e "s/message: spec.reviewedBy must be the authenticated requester/messageExpression: \"'reviewedBy must be the requester, ' + request.userInfo.username + ', not ' + object.spec.reviewedBy\"/" \
-    -e "s/message: metadata.name must be spec.campaign and spec.grantID joined by a dash, <campaign>-<grantID>/messageExpression: \"'a decision is named <campaign>-<grantID>: ' + object.spec.campaign + '-' + object.spec.grantID\"/" "$S/new.yaml" > "$S/old.yaml"
+python3 -I - "$S/new.yaml" "$S/old.yaml" <<'PY'
+import sys, yaml
+docs = list(yaml.safe_load_all(open(sys.argv[1])))
+OLD = {"spec.reviewedBy must be the authenticated requester":
+         "'reviewedBy must be the requester, ' + request.userInfo.username + ', not ' + object.spec.reviewedBy",
+       "metadata.name must be spec.campaign and spec.grantID joined by a dash, <campaign>-<grantID>":
+         "'a decision is named <campaign>-<grantID>: ' + object.spec.campaign + '-' + object.spec.grantID"}
+for d in docs:
+    for v in d.get("spec", {}).get("validations", []):
+        if v.get("message") in OLD:
+            v["messageExpression"] = OLD[v.pop("message")]
+yaml.safe_dump_all(docs, open(sys.argv[2], "w"))
+PY
 grep -q messageExpression "$S/old.yaml" || fail "control not built"
 kubectl apply -f "$S/old.yaml" >/dev/null
 for _ in $(seq 40); do oldout="$(attempt)"; echo "$oldout" | grep -q "$PLANT_WHO" && break; sleep 3; done
