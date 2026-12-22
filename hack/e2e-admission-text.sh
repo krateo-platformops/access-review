@@ -55,5 +55,6 @@ sed -e "s/message: spec.reviewedBy must be the authenticated requester/messageEx
 grep -q messageExpression "$S/old.yaml" || fail "control not built"
 kubectl apply -f "$S/old.yaml" >/dev/null
 for _ in $(seq 40); do oldout="$(attempt)"; echo "$oldout" | grep -q "$PLANT_WHO" && break; sleep 3; done
-echo "$oldout" | grep -q "$PLANT_WHO" && echo "$oldout" | grep -q "$PLANT_GRANT" && pass "control: the previous texts do print the planted values" || fail "control did not leak: $oldout"
+oldout2="$(attempt "$ME")"
+echo "$oldout" | grep -q "$PLANT_WHO" && echo "$oldout2" | grep -q "$PLANT_GRANT" && pass "control: the previous texts do print the planted reviewer and the planted grant id" || fail "control did not leak: $oldout $oldout2"
 echo; [ "$FAILS" = 0 ] && echo "ADMISSION TEXT: ALL EXPECTATIONS HELD" || echo "ADMISSION TEXT: $FAILS FAILED"; exit $FAILS
