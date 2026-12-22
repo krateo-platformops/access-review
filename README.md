@@ -150,7 +150,7 @@ Once a campaign is `Closed`, the same page shows its **report**:
   field, and the apiserver would drop it without an error, so the chart looks the widget's CRD up when it renders
   and, when the CRD has no `plain` (or is absent, or there is no cluster to ask, as in an offline `helm template`),
   shows the text in a code block instead, with no Download, and the page says so in one line. A text in a code
-  block is literal, but its Download would carry the fence and never hash to the checksum. Rendered by core-provider 2.13.183 (measured, `hack/e2e-core-provider-report-form.sh`), the lookup works with no extra grant (core-provider derives get, list and watch on that one CRD for the composition), and a portal moved to the newer CRD changes the report widget to the plain form on the composition's next resync (within a minute at the default), with nothing touched. The page cannot compute
+  block is literal, but its Download would carry the fence and never hash to the checksum. Rendered by core-provider 2.13.183 (measured, `hack/e2e-core-provider-report-form.sh`), the lookup works with no extra grant (core-provider derives get, list and watch on that one CRD for the composition), and a portal moved to the newer CRD changes the report widget to the plain form on the composition's next resync (within a minute at the default), with nothing touched. With a plain `helm install` the form is fixed at render time, so it changes only at the next `helm upgrade`. The page cannot compute
   the hash itself; it compares the two copies the
   controller recorded (the annotation and `status.evidenceSHA256`) and says so when they differ, when the report
   cannot be read, or when the campaign names none. It never shows an empty table without saying why.
