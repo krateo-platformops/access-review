@@ -32,10 +32,10 @@ spec:
         resources: ["accessreviewdecisions"]
   validations:
     - expression: "object.spec.reviewedBy == request.userInfo.username"
-      messageExpression: "'reviewedBy must be the requester, ' + request.userInfo.username + ', not ' + object.spec.reviewedBy"
+      message: spec.reviewedBy must be the authenticated requester
       reason: Forbidden
     - expression: "request.operation != 'CREATE' || object.metadata.name == object.spec.campaign + '-' + object.spec.grantID"
-      messageExpression: "'a decision is named <campaign>-<grantID>: ' + object.spec.campaign + '-' + object.spec.grantID"
+      message: metadata.name must be spec.campaign and spec.grantID joined by a dash, <campaign>-<grantID>
       reason: Invalid
     - expression: "request.operation != 'UPDATE' || object.spec == oldObject.spec"
       message: a decision is not changed once it is made
