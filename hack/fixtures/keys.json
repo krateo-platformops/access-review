@@ -1,4 +1,8 @@
 {
+  "Collapse/access-review-report-collapse": {
+    "items[0].extraKey": "app.access-reviews.report.collapse-extra",
+    "items[0].labelKey": "app.access-reviews.report.collapse-label"
+  },
   "Form/access-reviews-start": {
     "actions.rest[0].confirmation.messageKey": "app.access-reviews.start-form.confirm.message",
     "actions.rest[0].confirmation.okLabelKey": "app.access-reviews.start-form.confirm.ok",
@@ -50,6 +54,21 @@
     "columns[3].titleKey": "app.access-reviews.grants-table.column-reviewer",
     "rowActions[0].labelKey": "app.access-reviews.grants-table.action-approve",
     "rowActions[1].labelKey": "app.access-reviews.grants-table.action-revoke"
+  },
+  "Table/access-review-manual-actions": {
+    "columns[0].titleKey": "app.access-reviews.manual-actions-table.column-subject",
+    "columns[1].titleKey": "app.access-reviews.manual-actions-table.column-reason"
+  },
+  "Table/access-review-outcomes": {
+    "columns[0].titleKey": "app.access-reviews.grants-table.column-who",
+    "columns[1].titleKey": "app.access-reviews.grants-table.column-role",
+    "columns[2].titleKey": "app.access-reviews.grants-table.column-granted-by",
+    "columns[3].titleKey": "app.access-reviews.grants-table.column-reviewer",
+    "columns[4].titleKey": "app.access-reviews.outcomes-table.column-outcome",
+    "columns[5].titleKey": "app.access-reviews.grants-table.column-decided-by",
+    "columns[6].titleKey": "app.access-reviews.grants-table.column-decided-at",
+    "columns[7].titleKey": "app.access-reviews.outcomes-table.column-comment",
+    "columns[8].titleKey": "app.access-reviews.outcomes-table.column-reason"
   },
   "Table/access-reviews-campaigns": {
     "columns[0].titleKey": "app.access-reviews.campaigns-table.column-campaign",

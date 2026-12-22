@@ -1,0 +1,43 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+The revocations the controller decided but could not apply: the person is still granted the role. Removing one
+subject from a binding that keeps other subjects is an update of the binding, which the apiserver allows only if
+the controller may bind the role it grants. The reason names what to do. Read from status.manualActions, so it is
+shown in any phase, not only after the campaign closed.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: access-review-manual-actions
+  namespace: {{ .Values.portal.namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    fitContent: true
+    exportable: false
+    pagination:
+      defaultPageSize: 20
+    columns:
+      - valueKey: subject
+        title: Still granted to
+        titleKey: app.access-reviews.manual-actions-table.column-subject
+      - valueKey: reason
+        title: What a person has to do
+        titleKey: app.access-reviews.manual-actions-table.column-reason
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           [ (.manualRows // [])[] | [
+               cell("subject"; .subject),
+               cell("reason"; .reason)
+           ] ] }
+{{- end }}

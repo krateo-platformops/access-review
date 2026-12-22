@@ -68,7 +68,7 @@ def strict(schema):
     return schema
 
 widgets = [d for d in docs if d["apiVersion"].startswith(GROUP)]
-check(len(widgets) == 8, f"eight widgets rendered (2 Flex, 2 PageHeader, 3 Table, 1 Form; got {len(widgets)}): " + ", ".join(sorted(f'{d["kind"]}/{d["metadata"]["name"]}' for d in widgets)))
+check(len(widgets) == 15, f"fifteen widgets rendered (2 Flex, 2 PageHeader, 5 Table, 1 Form, 2 Alert, 2 Markdown, 1 Collapse; got {len(widgets)}): " + ", ".join(sorted(f'{d["kind"]}/{d["metadata"]["name"]}' for d in widgets)))
 for d in widgets:
     key = (d["kind"], d["apiVersion"].split("/")[1])
     if key not in schemas:
@@ -85,7 +85,7 @@ for d in widgets:
 
 # Every named ref resolves.
 by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
-plural = {"flexes": "Flex", "pageheaders": "PageHeader", "tables": "Table", "forms": "Form"}
+plural = {"flexes": "Flex", "pageheaders": "PageHeader", "tables": "Table", "forms": "Form", "alerts": "Alert", "markdowns": "Markdown", "collapses": "Collapse"}
 for d in widgets:
     for it in (d["spec"].get("resourcesRefs") or {}).get("items", []):
         if it["apiVersion"].startswith(GROUP):
@@ -95,6 +95,12 @@ for d in widgets:
         check(a["resourceRefId"] in ids, f"{d['metadata']['name']} action {a['id']} names a declared ref")
     for it in (d["spec"].get("widgetData") or {}).get("items", []) or []:
         check(it["resourceRefId"] in ids, f"{d['metadata']['name']} item {it['resourceRefId']} names a declared ref")
+
+# The reader Role lists exactly the widget kinds the chart renders: a kind rendered and not listed is a 403 in the
+# portal, a kind listed and not rendered is a grant for nothing.
+rendered_kinds = {k for k, v in plural.items() if v in {d["kind"] for d in widgets}}
+granted = {r for d in docs if d["kind"] == "Role" for rule in d["rules"] if GROUP in rule.get("apiGroups", []) for r in rule["resources"]}
+check(granted == rendered_kinds, f"the reader Role grants exactly the rendered widget kinds ({sorted(granted)} vs {sorted(rendered_kinds)})")
 
 # The write targets are sentinels or cluster-scoped, never a real campaign, and carry no namespace.
 for name in ("access-review-grants-pending",):
@@ -174,5 +180,119 @@ d = jq(f, {"username": "carol"})
 check(not d["found"] and d["pending"] == [] and not d["snapshotMissing"], "no campaign: not found, nothing else")
 d = read(None)
 check(all(r["me"] == "" and r["canDecide"] == "false" for r in d["pending"]), "no injected username: me is empty and nothing is offered, never invented")
+
+# --- the report on a closed campaign ---
+import hashlib
+fixture = json.load(open(os.path.join(ROOT, "hack", "fixtures", "evidence-configmap.json")))
+sha = fixture["metadata"]["annotations"]["accessreview.krateo.io/sha256"]
+payload_text = fixture["data"]["evidence.json"]
+check(hashlib.sha256(payload_text.encode()).hexdigest() == sha, "the fixture is what the controller writes: its text hashes to its annotation")
+
+def tmpl(widget, path):
+    for t in widget["spec"]["widgetDataTemplate"]:
+        if t["forPath"] == path:
+            e = t["expression"].strip()
+            assert e.startswith("${") and e.endswith("}"), e
+            return e[2:-1]
+    raise KeyError(path)
+
+def jq_bytes(filter_, inp):
+    r = subprocess.run(["jq", "-j", filter_], input=json.dumps(inp).encode(), capture_output=True)
+    if r.returncode != 0:
+        print(r.stderr.decode()); sys.exit(1)
+    return r.stdout
+
+def closed_campaign(status_sha=sha, ref=True, manual=True):
+    st = {"phase": "Closed", "totalGrants": 5, "decided": 3, "revoked": 2, "evidenceSHA256": status_sha}
+    if ref:
+        st["evidenceRef"] = {"namespace": "krateo-system", "name": "quarterly-evidence"}
+    if manual:
+        st["manualActions"] = [{"grantID": "g5", "reason": "remove hugo by hand"}]
+    return {"metadata": {"name": "quarterly"}, "spec": {"title": "Q", "deadline": "2030-02-01T00:00:00Z", "onExpiry": "Revoke"}, "status": st}
+def read_closed(camp=None, evidence=fixture):
+    inp = {"campaign": camp or closed_campaign(), "decisions": {"items": []}, "username": "carol"}
+    if evidence is not None:
+        inp["evidence"] = evidence
+    return jq(f, inp)
+
+d = read_closed()
+check(d["closed"] and d["reportState"] == "ok" and d["reportSha"] == sha == d["reportStatusSha"], "a closed campaign with a readable report: state ok, checksum shown")
+rows = {r["grantId"]: r for r in d["reportRows"]}
+check(set(rows) == {"g1", "g2", "g3", "g4", "g5"}, "every grant of the report is a row, none dropped")
+check([rows[i]["outcome"] for i in ("g1", "g2", "g3", "g4", "g5")] == ["Approved: kept", "Revoked", "Nobody decided: kept", "Nobody decided: revoked", "Revoke not applied: needs a person"],
+      "each outcome reads in words, including the grants nobody decided and the revocation left to a person")
+check(rows["g1"]["comment"].startswith('still on the team, "ok"\nthanks <b> [click here](https://evil.example/login)') and rows["g5"]["reason"].startswith("the binding keeps other subjects"), "the comment and the manual action's reason are shown as written")
+check(rows["g3"]["reviewedBy"] == "" and rows["g4"]["reviewedBy"] == "system:deadline", "an expired grant is decided by nobody (kept) or by the deadline (revoked), not by a person")
+check(d["manualCount"] == 1 and d["manualRows"] == [{"grantId": "g5", "subject": "User hugo", "reason": "remove hugo by hand"}], "an unapplied revocation is listed with who still holds the access and what to do")
+check(d["reportSummary"] == "5 grants: 1 kept, 1 revoked, 1 undecided and kept, 1 undecided and revoked, 1 need a person", "the summary counts every outcome")
+# THE TEXT SHOWN. The Markdown widget renders images, links and <a href> anchors, and the report holds text people
+# without admin rights choose (a subject's name, a comment). So the report goes in a fenced code block, whose content
+# is literal, and no Download is offered: the Download of that widget would carry the fence, and so never hash to the
+# checksum. The exact file is the ConfigMap's own text, which the info line shows how to get and hash.
+md = {w["metadata"]["name"]: w for w in widgets}
+shown = jq_bytes(tmpl(md["access-review-report-json"], "markdown"), d).decode()
+import re
+runs = [len(m) for m in re.findall(r"`+", payload_text)]
+check(max(runs) >= 3, "the fixture plants a run of backticks that could close a fence")
+fence = re.match(r"(`+)json\n", shown)
+check(fence is not None and len(fence.group(1)) > max(runs) and len(fence.group(1)) >= 3, "the report opens a code fence longer than any run of backticks in it")
+body = shown[len(fence.group(0)):] if fence else ""
+check(body == payload_text + "\n" + fence.group(1), "the fence holds the report's text exactly and nothing else follows it")
+check(not any(line.lstrip(" ").startswith("`") for line in payload_text.split("\n")), "no line of the report begins with a backtick, so nothing inside can close the fence")
+check("![x](https://evil.example/a.png)" in payload_text and "\\u003ca href" in payload_text and "[click here](" in payload_text, "the fixture plants an image, a link and an anchor in tenant-chosen text")
+check(shown.count("evil.example") == payload_text.count("evil.example"), "tenant-chosen text appears once, inside the fence, nowhere else in the widget")
+dl = md["access-review-report-json"]["spec"]["widgetData"]
+check(not dl.get("allowDownload") and not dl.get("allowCopy"), "the fenced report offers no Download (it would carry the fence and not hash to the checksum)")
+for name, w in md.items():
+    if w["kind"] == "Markdown" and name != "access-review-report-json":
+        check(name == "access-review-report-info" or not w["spec"]["widgetData"].get("allowDownload"), f"{name}: no Download")
+info_l = jq_bytes(tmpl(md["access-review-report-info"], "markdown"), d).decode()
+check("evil.example" not in info_l and "kubectl -n krateo-system get configmap quarterly-evidence -o jsonpath='{.data.evidence\\.json}' | sha256sum" in info_l, "the info line carries no tenant text and the exact command that hashes the ConfigMap's own text")
+check(hashlib.sha256(payload_text.encode()).hexdigest() == sha, "what that command prints (the ConfigMap's text) is the recorded checksum")
+# Every cell of the tables is a plain string cell: the Table renders it as text, never as Markdown.
+for tname in ("access-review-outcomes", "access-review-manual-actions"):
+    cells = json.loads(jq_bytes(tmpl(md[tname], "dataSource") + " | tojson", d))
+    flat = [c for row in cells for c in row]
+    check(flat and all(c["kind"] == "jsonSchemaType" and c["type"] == "string" and "stringValue" in c for c in flat), f"{tname}: every cell is a plain string cell")
+cells = json.loads(jq_bytes(tmpl(md["access-review-outcomes"], "dataSource") + " | tojson", d))
+check(any(c.get("stringValue", "").startswith("User ![x](https://evil.example") for row in cells for c in row), "a subject named like an image reaches the table as that text, in a string cell")
+tampered = json.loads(json.dumps(fixture)); tampered["data"]["evidence.json"] = payload_text.replace("hugo", "hugp", 1)
+check(hashlib.sha256(tampered["data"]["evidence.json"].encode()).hexdigest() != sha, "a planted one-character change in the report does not hash to the checksum (the comparison discriminates)")
+shown_t = jq_bytes(tmpl(md["access-review-report-json"], "markdown"), read_closed(evidence=tampered)).decode()
+check("hugp" in shown_t and shown_t.count("hugo") == payload_text.count("hugo") - 1, "a changed report is shown as changed (the page shows what the ConfigMap holds)")
+# The page says so when the two copies of the checksum differ, or the report cannot be read.
+alert = md["access-review-report-alert"]
+for label, dd, state in (
+    ("the status checksum differs from the report's", read_closed(closed_campaign(status_sha="0" * 64)), "mismatch"),
+    ("the status carries no checksum", read_closed(closed_campaign(status_sha="")), "mismatch"),
+    ("the report ConfigMap could not be read", read_closed(evidence=None), "unreadable"),
+    ("the report is not JSON", read_closed(evidence={"data": {"evidence.json": "{nope"}, "metadata": {"annotations": {"accessreview.krateo.io/sha256": sha}}}), "unreadable"),
+    ("the campaign names no report", read_closed(closed_campaign(ref=False), evidence=None), "unreadable")):
+    t = jq_bytes(tmpl(alert, "title"), dd).decode(); desc = jq_bytes(tmpl(alert, "description"), dd).decode()
+    check(dd["reportState"] == state and t != "" and desc != "", f"{label}: the page says {state} ({t!r})")
+check(read_closed(closed_campaign(status_sha="0" * 64))["reportRows"] != [], "a mismatch still shows the rows it read (with the warning), it does not hide them")
+check(read_closed(evidence=None)["reportRows"] == [] and read_closed(evidence=None)["reportPayload"] == "", "an unreadable report shows no rows and no report text, only the reason")
+check(jq(f, {"campaign": campaign("InReview"), "decisions": {"items": []}, "snapshot": snap})["reportState"] == "none", "an open review has no report state")
+# Which widgets the page holds, in which cases.
+flex = md["page-access-review-detail"]
+items_f = tmpl(flex, "items")
+def page(dd):
+    return [i["resourceRefId"] for i in json.loads(jq_bytes(items_f + " | tojson", dd))]
+check(page(read_closed()) == ["header", "manual-alert", "manual-actions", "outcomes", "report-info", "report-collapse"], "closed, report ok, a revocation left to a person: header, the warning at the top, the outcomes, the checksum, the report")
+check(page(read_closed(closed_campaign(manual=False))) == ["header", "outcomes", "report-info", "report-collapse"], "closed, report ok, nothing left to a person: no warning, and no pending list")
+check(page(read_closed(closed_campaign(status_sha="0" * 64, manual=False))) == ["header", "report-alert", "outcomes", "report-info", "report-collapse"], "closed, checksums differ: the error comes before the table")
+d_un = read_closed(closed_campaign(manual=False), evidence=None)
+check(page(d_un) == ["header", "report-alert"], "closed, unreadable, no decisions: the error is the page, never an empty table")
+d_un2 = jq(f, {"campaign": closed_campaign(manual=False), "decisions": {"items": [decision("g1", "carol", camp="quarterly")]}, "snapshot": snap, "username": "carol"})
+check(page(d_un2) == ["header", "report-alert", "decided"], "closed, unreadable, with decisions: the error, then the decisions as before")
+check(page(read("carol")) == ["header", "pending"], "an open review is unchanged: header and the pending list")
+check(page(read("carol", decs=[decision("g1", "carol")])) == ["header", "pending", "decided"], "an open review with a decision is unchanged: pending and decided")
+ma = md["access-review-manual-alert"]
+check(jq_bytes(tmpl(ma, "title"), d).decode() == "1 revocation couldn't be applied and needs a person", "the warning counts the revocations")
+info = jq_bytes(tmpl(md["access-review-report-info"], "markdown"), d).decode()
+check(sha in info and "sha256sum" in info, "the checksum is shown next to the report, with how to compare it")
+col = md["access-review-report-collapse"]["spec"]["widgetData"]
+check(col["items"][0].get("labelKey") and col.get("defaultActiveKey") == [] and col["items"][0]["resourceRefId"] == "report-json", "the raw JSON sits in a Collapse that starts closed")
+check(md["access-review-outcomes"]["spec"]["widgetData"].get("exportable") is True, "the outcome table can be exported")
 
 sys.exit(1 if fails else 0)

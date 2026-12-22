@@ -74,6 +74,8 @@ spec:
       expression: >-
         ${ if (.found // false) | not then "No campaign with that name, or you may not read it."
            elif (.snapshotMissing // false) then "The snapshot of the grants could not be read."
+           elif (.closed // false) and ((.reportSummary // "") != "") then (.phase + ": " + .reportSummary + "."
+                 + (if (.deadline // "") != "" then " Deadline " + .deadline + ", then undecided grants were " + (if .onExpiry == "Revoke" then "revoked." else "kept." end) else "" end))
            else (.phase + ": " + (.decided | tostring) + " of " + (.total | tostring) + " grants decided, " + (.revoked | tostring) + " revoked."
                  + (if (.deadline // "") != "" then " Deadline " + .deadline + ", then undecided grants are " + (if .onExpiry == "Revoke" then "revoked." else "kept." end) else "" end)) end }
 ---
@@ -92,7 +94,7 @@ spec:
     name: access-review-detail
     namespace: {{ .Values.portal.namespace }}
   widgetData:
-    allowedResources: [pageheaders, tables]
+    allowedResources: [pageheaders, tables, alerts, markdowns, collapses]
     vertical: true
     gap: middle
     items:
@@ -100,12 +102,24 @@ spec:
   widgetDataTemplate:
     - forPath: items
       expression: >-
-        ${ [ { resourceRefId: "header" } ]
-           + (if ((.pending // []) | length) > 0 then [ { resourceRefId: "pending" } ] else [] end)
-           + (if ((.decidedRows // []) | length) > 0 then [ { resourceRefId: "decided" } ] else [] end) }
+        ${ (.closed // false) as $closed
+           | ((.reportRows // []) | length > 0) as $hasReport
+           | [ { resourceRefId: "header" } ]
+           + (if (.manualCount // 0) > 0 then [ { resourceRefId: "manual-alert" }, { resourceRefId: "manual-actions" } ] else [] end)
+           + (if $closed and ((.reportState // "none") != "ok") then [ { resourceRefId: "report-alert" } ] else [] end)
+           + (if $closed and $hasReport then [ { resourceRefId: "outcomes" } ] else [] end)
+           + (if ($closed | not) and ((.pending // []) | length) > 0 then [ { resourceRefId: "pending" } ] else [] end)
+           + (if ($closed | not) or ($hasReport | not) then (if ((.decidedRows // []) | length) > 0 then [ { resourceRefId: "decided" } ] else [] end) else [] end)
+           + (if $closed and ((.reportPayload // "") != "") then [ { resourceRefId: "report-info" }, { resourceRefId: "report-collapse" } ] else [] end) }
   resourcesRefs:
     items:
       - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: access-review-detail-header, namespace: {{ .Values.portal.namespace }}}
       - {id: pending, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-pending, namespace: {{ .Values.portal.namespace }}}
       - {id: decided, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-grants-decided, namespace: {{ .Values.portal.namespace }}}
+      - {id: manual-alert, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: access-review-manual-alert, namespace: {{ .Values.portal.namespace }}}
+      - {id: manual-actions, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-manual-actions, namespace: {{ .Values.portal.namespace }}}
+      - {id: report-alert, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: access-review-report-alert, namespace: {{ .Values.portal.namespace }}}
+      - {id: outcomes, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: access-review-outcomes, namespace: {{ .Values.portal.namespace }}}
+      - {id: report-info, apiVersion: widgets.templates.krateo.io/v1beta1, resource: markdowns, verb: GET, name: access-review-report-info, namespace: {{ .Values.portal.namespace }}}
+      - {id: report-collapse, apiVersion: widgets.templates.krateo.io/v1beta1, resource: collapses, verb: GET, name: access-review-report-collapse, namespace: {{ .Values.portal.namespace }}}
 {{- end }}

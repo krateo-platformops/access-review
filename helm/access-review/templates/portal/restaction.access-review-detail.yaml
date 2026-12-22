@@ -38,6 +38,16 @@ spec:
         - 'Accept: application/json'
       continueOnError: true
       errorKey: snapshotErr
+    - name: evidence
+      dependsOn:
+        name: campaign
+        iterator: '[ (.campaign | if type == "array" then .[0] else . end) | select(type == "object") | select((.status.evidenceRef.name // "") != "") | { namespace: .status.evidenceRef.namespace, evidence: .status.evidenceRef.name } ]'
+      path: ${ "/api/v1/namespaces/" + .namespace + "/configmaps/" + .evidence }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: evidenceErr
     - name: decisions
       path: /apis/accessreview.krateo.io/v1alpha1/accessreviewdecisions
       verb: GET
@@ -49,10 +59,17 @@ spec:
     def s: if type == "string" then . else "" end;
     def n: if type == "number" then . else 0 end;
     def one: if type == "array" then .[0] else . end;
+    def outcomeText: if . == "Kept" then "Approved: kept"
+      elif . == "Revoked" then "Revoked"
+      elif . == "ExpiredKept" then "Nobody decided: kept"
+      elif . == "ExpiredRevoked" then "Nobody decided: revoked"
+      elif . == "ManualActionRequired" then "Revoke not applied: needs a person"
+      elif . == "" then "Unknown" else . end;
+    def subjectOf: ((.subjectKind | s) + " " + (.subjectName | s) + (if (.subjectNamespace // "") != "" then " (" + .subjectNamespace + ")" else "" end));
     def row($d; $me; $inReview; $cname):
       ($d[.id] // {}) as $dec
       | { grantId: .id,
-          subject: ((.subjectKind | s) + " " + (.subjectName | s) + (if (.subjectNamespace // "") != "" then " (" + .subjectNamespace + ")" else "" end)),
+          subject: subjectOf,
           binding: ((.bindingKind | s) + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s)),
           role: ((.roleRef.kind | s) + " " + (.roleRef.name | s)),
           reviewer: (.reviewer | s),
@@ -76,6 +93,22 @@ spec:
     | ([ (($c.spec.decisions // []) | map({ grantID: (.grantID | s), decision: (.decision | s), reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s) }))[], $objs[] ]
         | map({ key: .grantID, value: . }) | from_entries) as $byGrant
     | ([ $g[] | row($byGrant; $me; $inReview; ($c.metadata.name | s)) ]) as $rows
+    | ((.evidence | one | .data["evidence.json"]?) | if type == "string" then . else null end) as $payload
+    | ((.evidence | one | .metadata.annotations["accessreview.krateo.io/sha256"]?) | s) as $annot
+    | (($c.status.evidenceSHA256) | s) as $statusSha
+    | (try ($payload | fromjson) catch null) as $ev
+    | ($ev | if type == "object" then . else null end) as $evObj
+    | (($c.status.phase | s) == "Closed") as $closed
+    | (if ($closed | not) then "none"
+       elif ($evObj | type) != "object" or (($evObj.grants // null) | type) != "array" then "unreadable"
+       elif $annot == "" or $annot != $statusSha then "mismatch"
+       else "ok" end) as $reportState
+    | ([ ($evObj.grants // [])[] | select(type == "object") ]) as $eg
+    | ([ $eg[] | { grantId: (.id | s), subject: subjectOf, binding: ((.bindingKind | s) + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s)),
+                   role: ((.roleRef.kind | s) + " " + (.roleRef.name | s)), reviewer: (.reviewer | s),
+                   outcome: (.outcome | s | outcomeText), outcomeCode: (.outcome | s),
+                   reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s), comment: (.comment | s), reason: (.manualActionReason | s) } ]) as $reportRows
+    | ([ $g[], $eg[] ] | map({ key: (.id | s), value: subjectOf }) | from_entries) as $subjects
     | { found: (($c.metadata.name // "") != ""),
         name: ($c.metadata.name | s),
         title: ((($c.spec.title | s) | select(. != "")) // ($c.metadata.name | s)),
@@ -90,5 +123,20 @@ spec:
         snapshotMissing: (($c.metadata.name // "") != "" and ($c.status.snapshotRef.name // "") != "" and $grants == null),
         pending: ($rows | map(select(.decision == "Pending"))),
         decidedRows: ($rows | map(select(.decision != "Pending"))),
-        manualActions: [ ($c.status.manualActions // [])[] | { grantID: (.grantID | s), reason: (.reason | s) } ] }
+        manualActions: [ ($c.status.manualActions // [])[] | { grantID: (.grantID | s), reason: (.reason | s) } ],
+        manualCount: (($c.status.manualActions // []) | length),
+        manualRows: [ ($c.status.manualActions // [])[] | { grantId: (.grantID | s), subject: (($subjects[(.grantID | s)]) // (.grantID | s)), reason: (.reason | s) } ],
+        closed: $closed,
+        reportState: $reportState,
+        reportRows: $reportRows,
+        reportSha: $annot,
+        reportStatusSha: $statusSha,
+        reportPayload: ($payload // ""),
+        reportRef: ($c.status.evidenceRef // {}),
+        reportClosedAt: ($evObj.closedAt | s),
+        reportSummary: (if ($evObj | type) != "object" then "" else
+          ($evObj.summary // {}) as $m
+          | ((($m.totalGrants | n) | tostring) + " grants: " + (($m.kept | n) | tostring) + " kept, " + (($m.revoked | n) | tostring) + " revoked, "
+             + (($m.expiredKept | n) | tostring) + " undecided and kept, " + (($m.expiredRevoked | n) | tostring) + " undecided and revoked, "
+             + (($m.manualActionRequired | n) | tostring) + " need a person") end) }
 {{- end }}
