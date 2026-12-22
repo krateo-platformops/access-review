@@ -9,7 +9,12 @@
    rows, pending and decided grants, the snapshot-missing and not-found cases, no grants for a missing snapshot.
 4. The portal renders nothing when portal.enabled is false.
 
-Requires: helm, jq, python3 + PyYAML + jsonschema.   env FRONTEND_CRDS_VERSION (default: the version the reference demo runs)
+Requires: helm, jq, python3 + PyYAML + jsonschema.
+env FRONTEND_CRDS_VERSION  the frontend-crds chart the widgets are validated against (default 1.8.193, the chart's floor before `plain`)
+env RENDERED_PORTAL        a file holding the chart rendered with portal.enabled=true, instead of rendering offline. hack/e2e-report-form.sh
+                           renders against a cluster that has the Markdown CRD of the version under test, which is the only way
+                           the chart can see whether `plain` exists (helm `lookup` returns nothing offline).
+env EXPECT_FORM            fenced (default) or plain: the form of the report text the render must hold. Offline it is always fenced.
 """
 import json, os, shutil, subprocess, sys, tempfile
 import jsonschema, yaml
@@ -17,6 +22,8 @@ import jsonschema, yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHART = os.path.join(ROOT, "helm", "access-review")
 CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION", "1.8.193")
+EXPECT_FORM = os.environ.get("EXPECT_FORM", "fenced")
+RENDERED = os.environ.get("RENDERED_PORTAL", "")
 GROUP = "widgets.templates.krateo.io"
 fails = []
 
@@ -47,7 +54,10 @@ try:
         text = open(p).read()
         open(p, "w").write(text.replace("CHART_VERSION", "0.0.0"))
     off = [d for d in yaml.safe_load_all(run("helm", "template", "ar", os.path.join(tmp, "c"), "-n", "krateo-system")) if d]
-    docs = [d for d in yaml.safe_load_all(run("helm", "template", "ar", os.path.join(tmp, "c"), "-n", "krateo-system", "--set", "portal.enabled=true")) if d]
+    if RENDERED:
+        docs = [d for d in yaml.safe_load_all(open(RENDERED)) if d]
+    else:
+        docs = [d for d in yaml.safe_load_all(run("helm", "template", "ar", os.path.join(tmp, "c"), "-n", "krateo-system", "--set", "portal.enabled=true")) if d]
 finally:
     shutil.rmtree(tmp)
 
@@ -225,28 +235,44 @@ check(rows["g1"]["comment"].startswith('still on the team, "ok"\nthanks <b> [cli
 check(rows["g3"]["reviewedBy"] == "" and rows["g4"]["reviewedBy"] == "system:deadline", "an expired grant is decided by nobody (kept) or by the deadline (revoked), not by a person")
 check(d["manualCount"] == 1 and d["manualRows"] == [{"grantId": "g5", "subject": "User hugo", "reason": "remove hugo by hand"}], "an unapplied revocation is listed with who still holds the access and what to do")
 check(d["reportSummary"] == "5 grants: 1 kept, 1 revoked, 1 undecided and kept, 1 undecided and revoked, 1 need a person", "the summary counts every outcome")
-# THE TEXT SHOWN. The Markdown widget renders images, links and <a href> anchors, and the report holds text people
-# without admin rights choose (a subject's name, a comment). So the report goes in a fenced code block, whose content
-# is literal, and no Download is offered: the Download of that widget would carry the fence, and so never hash to the
-# checksum. The exact file is the ConfigMap's own text, which the info line shows how to get and hash.
+# THE TEXT SHOWN, in one of two forms. The Markdown widget renders images, links and <a href> anchors, and the report
+# holds text people without admin rights choose (a subject's name, a comment).
+#   plain  : the widget's `plain: true` shows the string as text and Copy and Download give it unchanged. The string the
+#            widget holds is then the file a person downloads, so it must hash to the checksum.
+#   fenced : a code block, whose content is literal, and no Download (it would carry the fence and never hash to the
+#            checksum). Used when the Markdown CRD has no `plain`, which the apiserver would drop without an error.
 md = {w["metadata"]["name"]: w for w in widgets}
-shown = jq_bytes(tmpl(md["access-review-report-json"], "markdown"), d).decode()
 import re
+wd = md["access-review-report-json"]["spec"]["widgetData"]
+crd_props = schemas[("Markdown", "v1beta1")]["properties"]["spec"]["properties"]["widgetData"]["properties"]
+form = "plain" if wd.get("plain") else "fenced"
+check(form == EXPECT_FORM, f"the report is rendered in the {EXPECT_FORM} form (got {form})")
+check(form == "fenced" or "plain" in crd_props, f"the plain form is rendered only against a Markdown CRD that declares `plain` (frontend-crds {CRDS_VERSION}: {'declares' if 'plain' in crd_props else 'does not declare'} it)")
+check("plain" in crd_props or form == "fenced", "against a Markdown CRD without `plain` the report is the fenced form: the apiserver would drop the flag and a bare text would be shown as Markdown")
+shown = jq_bytes(tmpl(md["access-review-report-json"], "markdown"), d).decode()
+check("![x](https://evil.example/a.png)" in payload_text and "\\u003ca href" in payload_text and "[click here](" in payload_text, "the fixture plants an image, a link and an anchor in tenant-chosen text")
 runs = [len(m) for m in re.findall(r"`+", payload_text)]
 check(max(runs) >= 3, "the fixture plants a run of backticks that could close a fence")
-fence = re.match(r"(`+)json\n", shown)
-check(fence is not None and len(fence.group(1)) > max(runs) and len(fence.group(1)) >= 3, "the report opens a code fence longer than any run of backticks in it")
-body = shown[len(fence.group(0)):] if fence else ""
-check(body == payload_text + "\n" + fence.group(1), "the fence holds the report's text exactly and nothing else follows it")
-check(not any(line.lstrip(" ").startswith("`") for line in payload_text.split("\n")), "no line of the report begins with a backtick, so nothing inside can close the fence")
-check("![x](https://evil.example/a.png)" in payload_text and "\\u003ca href" in payload_text and "[click here](" in payload_text, "the fixture plants an image, a link and an anchor in tenant-chosen text")
-check(shown.count("evil.example") == payload_text.count("evil.example"), "tenant-chosen text appears once, inside the fence, nowhere else in the widget")
-dl = md["access-review-report-json"]["spec"]["widgetData"]
-check(not dl.get("allowDownload") and not dl.get("allowCopy"), "the fenced report offers no Download (it would carry the fence and not hash to the checksum)")
+info_l = jq_bytes(tmpl(md["access-review-report-info"], "markdown"), d).decode()
+if form == "plain":
+    check(shown.encode() == payload_text.encode(), "the text the widget holds is the report's text, byte for byte (no fence, nothing added)")
+    check(hashlib.sha256(shown.encode("utf-8")).hexdigest() == sha == d["reportSha"], "the string Download hands over hashes to the checksum the page shows")
+    check(wd.get("allowCopy") is True and wd.get("allowDownload") is True and wd.get("downloadFileExtension") == "json", "Copy and Download are offered, and the file is .json")
+    check(shown.count("evil.example") == payload_text.count("evil.example") and not shown.startswith("`"), "tenant-chosen text appears once, as written, with nothing around it")
+    check("Download" in info_l and "sha256sum" in info_l and "kubectl -n krateo-system get configmap quarterly-evidence" in info_l, "the info line says the downloaded file's sha256 is the checksum, and gives the kubectl command as the second way")
+    check("1.8.232" not in info_l, "the plain form does not say the portal is too old")
+else:
+    fence = re.match(r"(`+)json\n", shown)
+    check(fence is not None and len(fence.group(1)) > max(runs) and len(fence.group(1)) >= 3, "the report opens a code fence longer than any run of backticks in it")
+    body = shown[len(fence.group(0)):] if fence else ""
+    check(body == payload_text + "\n" + fence.group(1), "the fence holds the report's text exactly and nothing else follows it")
+    check(not any(line.lstrip(" ").startswith("`") for line in payload_text.split("\n")), "no line of the report begins with a backtick, so nothing inside can close the fence")
+    check(shown.count("evil.example") == payload_text.count("evil.example"), "tenant-chosen text appears once, inside the fence, nowhere else in the widget")
+    check(not wd.get("allowDownload") and not wd.get("allowCopy") and "plain" not in wd, "the fenced report offers no Download and sets no `plain` (it would carry the fence and not hash to the checksum)")
+    check("1.8.232" in info_l and "no Download" in info_l and "kubectl -n krateo-system get configmap quarterly-evidence" in info_l, "the page says in one line that this portal has no Download, and the info line gives the kubectl command")
 for name, w in md.items():
     if w["kind"] == "Markdown" and name != "access-review-report-json":
-        check(name == "access-review-report-info" or not w["spec"]["widgetData"].get("allowDownload"), f"{name}: no Download")
-info_l = jq_bytes(tmpl(md["access-review-report-info"], "markdown"), d).decode()
+        check(not w["spec"]["widgetData"].get("allowDownload") and not w["spec"]["widgetData"].get("plain"), f"{name}: no Download, not plain")
 check("evil.example" not in info_l and "kubectl -n krateo-system get configmap quarterly-evidence -o jsonpath='{.data.evidence\\.json}' | sha256sum" in info_l, "the info line carries no tenant text and the exact command that hashes the ConfigMap's own text")
 check(hashlib.sha256(payload_text.encode()).hexdigest() == sha, "what that command prints (the ConfigMap's text) is the recorded checksum")
 # Every cell of the tables is a plain string cell: the Table renders it as text, never as Markdown.

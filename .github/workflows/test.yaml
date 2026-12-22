@@ -63,6 +63,12 @@ jobs:
         run: |
           kind create cluster --name page-placement --kubeconfig "$RUNNER_TEMP/kind.kubeconfig"
           KUBECONFIG="$RUNNER_TEMP/kind.kubeconfig" hack/e2e-page-rbac.sh
+      - name: report text form against a real apiserver (fenced on frontend-crds 1.8.193, plain with Download on 1.8.232)
+        # helm's lookup returns nothing offline, so the chart's choice between the two forms of the report text is only
+        # visible when rendering against a cluster that holds the Markdown CRD of one portal version or the other.
+        run: |
+          kind create cluster --name report-form --kubeconfig "$RUNNER_TEMP/kind-report.kubeconfig"
+          KUBECONFIG="$RUNNER_TEMP/kind-report.kubeconfig" hack/e2e-report-form.sh
       - name: closed values schemas accept the install-time global
         # Helm and chart-inspector inject `global` at install, which no offline render sees:
         # access-review 0.1.7 passed every check above and could not be installed.

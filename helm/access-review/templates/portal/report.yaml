@@ -7,22 +7,31 @@ What the detail page says about the evidence report and about revocations that w
   access-review-report-alert   an error when the campaign is Closed and the report is unreadable, or the two copies
                                of its checksum (the ConfigMap's annotation and status.evidenceSHA256) differ
   access-review-report-info    the checksum, when the campaign closed, and how to compare it
-  access-review-report-json    the report's text, in a FENCED code block (see below), for reading
+  access-review-report-json    the report's text, in one of the two forms below
   access-review-report-collapse  holds the last one, closed, so the raw JSON does not take over the page
 
 All read access-review-detail; none writes. The checksum is compared by the person, not computed here: jq has no
 sha256.
 
-WHY A FENCE AND NO DOWNLOAD. The Markdown widget renders images, links and <a href> anchors (frontend
-ui/src/widgets/Markdown/Markdown.tsx and remarkHtmlAnchors.ts; raw HTML is not rendered, and the only filter is
-react-markdown's URL-protocol one). The report holds text people without admin rights choose: a subject's name,
-a comment. Shown as Markdown, a subject named ![x](https://host/a.png) would make an administrator's browser load
-that image, and a link could pass for ours. So the text is shown inside a fenced code block, whose content is
-literal, with a fence longer than any run of backticks in it, and no line of the JSON can begin with a backtick.
-The widget's Download gives the markdown string, which would then carry the fence, so it is not offered: the
-exact file is the ConfigMap's own text (the command in access-review-report-info). Replace this with Download of
-the bare text when the Markdown widget has a plain-text option.
+TWO FORMS OF THE REPORT TEXT, chosen at render time (access-review.markdownPlain, in _helpers.tpl).
+
+  plain   the Markdown widget's `plain: true` (frontend 1.8.232): the string is shown as text, nothing in it is
+          interpreted, and Copy and Download give it byte for byte. The Download is the ConfigMap's own text, so
+          its sha256 is the checksum shown. The markdown field IS the report text and nothing else.
+  fenced  the text inside a fenced code block, with a Markdown widget that has no `plain` field. The widget renders
+          images, links and <a href> anchors (frontend ui/src/widgets/Markdown/Markdown.tsx and remarkHtmlAnchors.ts;
+          raw HTML is not rendered), and the report holds text people without admin rights choose: a subject's name,
+          a comment. Shown as Markdown, a subject named ![x](https://host/a.png) would make an administrator's browser
+          load that image, and a link could pass for ours. A fence longer than any run of backticks in the text keeps
+          its content literal, and no line of the JSON can begin with a backtick. Its Download would carry the
+          fence, so none is offered: the exact file is the ConfigMap's own text (the command in
+          access-review-report-info), and the page says so.
+
+The plain form is rendered only when the cluster's Markdown CRD declares `plain`. A CRD that does not declare a field
+drops it silently, so on an older portal a bare text with `plain: true` would be stored without the flag and shown as
+Markdown. When the CRD has no such field, is absent, or cannot be asked (offline render), the fenced form is rendered.
 */}}
+{{- $plain := include "access-review.markdownPlain" . }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Alert
 metadata:
@@ -121,7 +130,11 @@ spec:
         ${ "**Report** closed " + (if .reportClosedAt == "" then "at an unknown time" else .reportClosedAt end) + ". " + .reportSummary + ".\n\n"
            + "**sha256** `" + (if .reportSha == "" then "none recorded" else .reportSha end) + "`\n\n"
            + (if (.reportRef.name // "") == "" then "" else
-              "To compare, get the exact text and hash it: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. It must print this value. The text below is for reading, and the table's own export is a readable copy: neither hashes to it." end) }
+{{- if $plain }}
+              "To compare, use the Download button on the report text below: the file it gives is the report exactly as recorded, and its sha256 (`sha256sum` of the file) must be this value. The other way is to hash the ConfigMap's own text: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. The table's own export is a readable copy and does not hash to it." end) }
+{{- else }}
+              "To compare, get the exact text and hash it: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. It must print this value. The text below is for reading and has no Download in this portal version (it needs frontend 1.8.232 or later), and the table's own export is a readable copy: neither hashes to it." end) }
+{{- end }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Markdown
@@ -137,6 +150,15 @@ spec:
     items: []
   widgetData:
     markdown: ""
+{{- if $plain }}
+    plain: true
+    allowCopy: true
+    allowDownload: true
+    downloadFileExtension: json
+  widgetDataTemplate:
+    - forPath: markdown
+      expression: '${ .reportPayload // "" }'
+{{- else }}
   widgetDataTemplate:
     - forPath: markdown
       expression: >-
@@ -145,6 +167,7 @@ spec:
              ([ $p | match("`+"; "g") | .length ] | (max // 0)) as $run
              | ([ range(if $run < 3 then 3 else $run + 1 end) | "`" ] | join("")) as $fence
              | $fence + "json\n" + $p + "\n" + $fence end }
+{{- end }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Collapse
