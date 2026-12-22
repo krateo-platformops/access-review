@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Which form of the report text the chart renders, against a real apiserver that has the Markdown widget CRD of
 # one portal version or another. helm's `lookup` returns nothing in an offline render, so the only way to see the
-# chart look the CRD up is to render with `helm template --validate`, which asks the cluster.
+# chart look the CRD up is to render with `helm template --dry-run=server`, which asks the cluster (`--validate` alone does not enable lookup).
 #
 #   frontend-crds 1.8.193 (Markdown has no `plain`)  -> the fenced form, no Download
 #   frontend-crds 1.8.232 (Markdown has `plain`)     -> the plain form, with Copy and Download
@@ -60,7 +60,7 @@ round() {
   kubectl wait --for=condition=Established --timeout=60s crd/markdowns.widgets.templates.krateo.io >/dev/null
   local has; has=$(kubectl get crd markdowns.widgets.templates.krateo.io -o json | jq -r '[.spec.versions[] | select(.served) | (.schema.openAPIV3Schema.properties.spec.properties.widgetData.properties | has("plain"))] | all')
   [ "$has" = "$([ "$want" = plain ] && echo true || echo false)" ] && pass "the cluster's Markdown CRD has plain=$has" || fail "the cluster's Markdown CRD has plain=$has, wanted $want"
-  helm template ar "$CHART" -n krateo-system --set portal.enabled=true --validate > "$S/render-$v.yaml" 2>"$S/render.err" || { fail "helm template --validate ($v)"; cat "$S/render.err"; return; }
+  helm template ar "$CHART" -n krateo-system --set portal.enabled=true --dry-run=server --validate > "$S/render-$v.yaml" 2>"$S/render.err" || { fail "helm template --validate ($v)"; cat "$S/render.err"; return; }
   local got
   got=$(python3 -I -c 'import sys,yaml
 for d in yaml.safe_load_all(open(sys.argv[1])):
