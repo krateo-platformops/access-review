@@ -169,9 +169,10 @@ func TestNoCollector_SaysItOnce(t *testing.T) {
 		rec.SetBody(attribute.StringValue("probe"))
 		lp.Logger("test").Emit(ctx, rec)
 		if i%50 == 49 {
-			_ = lp.ForceFlush(ctx) // several failed batches
+			time.Sleep(1500 * time.Millisecond) // past the batch interval (1 s): each burst is exported, and fails, on its own
 		}
 	}
+	time.Sleep(1500 * time.Millisecond)
 	_ = shutdown(ctx)
 	mu.Lock()
 	defer mu.Unlock()
