@@ -112,6 +112,7 @@ func Setup(mgr ctrl.Manager, o option.SetupOptions) error {
 			rebind:   rebind,
 		}),
 		reconciler.WithPollInterval(o.Controller.PollInterval),
+		reconciler.WithPollIntervalHook(pollUntilDeadline(time.Now)),
 		reconciler.WithLogger(log),
 		reconciler.WithRecorder(plumbingevent.NewAPIRecorder(recorder)),
 		reconciler.WithTimeout(o.Controller.Timeout),
@@ -504,6 +505,25 @@ func (e *external) getEvidence(ctx context.Context, cr *campaignv1alpha1.AccessR
 		return nil, fmt.Errorf("cannot get evidence configmap: %w", err)
 	}
 	return cm, nil
+}
+
+// pollUntilDeadline is the poll interval hook: a campaign whose deadline falls before its next pass is looked
+// at one second after the deadline, so that a review with onExpiry closes when its deadline is over and not
+// up to a poll interval later. The poll interval stays when there is no deadline, when it has passed, or when
+// it is further away than the interval. The closing itself still compares with the clock (expired), and the
+// result is never zero or negative, which would reconcile in a loop.
+func pollUntilDeadline(now func() time.Time) reconciler.PollIntervalHook {
+	return func(mg resource.Managed, poll time.Duration) time.Duration {
+		cr, ok := mg.(*campaignv1alpha1.AccessReviewCampaign)
+		if !ok || cr.Spec.Deadline == nil {
+			return poll
+		}
+		until := cr.Spec.Deadline.Sub(now())
+		if until <= 0 || until >= poll {
+			return poll
+		}
+		return until + time.Second
+	}
 }
 
 func (e *external) expired(cr *campaignv1alpha1.AccessReviewCampaign) bool {
