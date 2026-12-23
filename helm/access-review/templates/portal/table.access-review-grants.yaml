@@ -94,7 +94,7 @@ spec:
           confirmation:
 {{- if eq $verb "approve" }}
             {{- /* The words name WHOSE and WHICH right is meant (${subject}, ${role}, ${scope} are cells of the row), so no titleKey/messageKey here: the catalog text cannot hold a row's values. */}}
-            title: Keep ${subject}'s access?
+            title: Approve ${subject}'s access?
             message: Approving records that ${subject} still needs the role ${role} ${scope} (granted by ${binding}). Nothing changes in the cluster. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
             okLabel: Approve
             okLabelKey: app.access-reviews.grants-table.approve-confirm.ok
