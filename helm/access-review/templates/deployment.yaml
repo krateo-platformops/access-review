@@ -51,6 +51,27 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.serviceAccountName
+            {{- /* The audit and trace export, from the typed values. A name that extraEnv also sets is not rendered here: extraEnv wins, and a name is never in the pod twice. Order matters: $(VAR) expands only variables defined EARLIER in the list, so HOST_IP (the chart's, when the endpoint needs it) comes first, then extraEnv, then the endpoint. */}}
+            {{- $own := list }}{{- $ownRefsHost := false }}
+            {{- range .Values.extraEnv }}{{ $own = append $own .name }}{{ if contains "$(HOST_IP)" (toString (.value | default "")) }}{{ $ownRefsHost = true }}{{ end }}{{ end }}
+            {{- $export := or .Values.otel.auditLogs .Values.otel.tracing }}
+            {{- $defaultEndpoint := and $export (not .Values.otel.endpoint) (not (has "OTEL_EXPORTER_OTLP_ENDPOINT" $own)) }}
+            {{- if and (not (has "HOST_IP" $own)) (or $defaultEndpoint (and $export $ownRefsHost)) }}
+            # Node-local OTLP: the node's address, defined before anything that refers to $(HOST_IP).
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            {{- end }}
+            {{- if not (has "OTEL_AUDIT_LOGS_ENABLED" $own) }}
+            # Always rendered, "true" or "false": a false here must also win over OTEL_ENABLED in extraEnv.
+            - name: OTEL_AUDIT_LOGS_ENABLED
+              value: {{ .Values.otel.auditLogs | ternary "true" "false" | quote }}
+            {{- end }}
+            {{- if and .Values.otel.tracing (not (has "OTEL_TRACING_ENABLED" $own)) }}
+            - name: OTEL_TRACING_ENABLED
+              value: "true"
+            {{- end }}
             {{- range .Values.extraEnv }}
             {{- if has .name (list "POD_NAMESPACE" "POD_SERVICE_ACCOUNT") }}
             {{- fail (printf "extraEnv may not set %s: it names the audit actor of every record, and comes only from the pod's own fields (downward API)" .name) }}
@@ -58,6 +79,10 @@ spec:
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if and $export (not (has "OTEL_EXPORTER_OTLP_ENDPOINT" $own)) }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.otel.endpoint | default "http://$(HOST_IP):4318" | quote }}
             {{- end }}
           ports:
             - name: metrics

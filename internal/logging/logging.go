@@ -37,6 +37,11 @@ const (
 	// the master. Default (with the master unset) is false.
 	EnvLogsEnabled = "OTEL_LOGS_ENABLED"
 
+	// EnvAuditLogsEnabled gates the audit records only (the application log stream stays on stderr; this
+	// controller sends nothing else over OTLP logs). It DEFAULTS to EnvLogsEnabled, which defaults to
+	// EnvEnabled; the chart's otel.auditLogs sets it. The name is the one core-provider uses.
+	EnvAuditLogsEnabled = "OTEL_AUDIT_LOGS_ENABLED"
+
 	// EnvOTLPEndpoint is the OTLP/HTTP collector endpoint. Consumed by the
 	// standard OTEL_EXPORTER_OTLP_ENDPOINT env contract via otlploghttp's
 	// WithEndpointURL/env auto-config.
@@ -65,7 +70,7 @@ type ShutdownFunc func(context.Context) error
 // the per-signal var is unset. With both unset it is false, preserving the
 // default-off no-op guarantee.
 func logsEnabled() bool {
-	return env.Bool(EnvLogsEnabled, env.Bool(EnvEnabled, false))
+	return env.Bool(EnvAuditLogsEnabled, env.Bool(EnvLogsEnabled, env.Bool(EnvEnabled, false)))
 }
 
 // Setup wires an OTLP/HTTP log exporter + batch LoggerProvider with a Resource
@@ -77,7 +82,10 @@ func logsEnabled() bool {
 // the pre-OTel binary.
 //
 // build is the access-review build string, recorded as service.version.
-func Setup(ctx context.Context, build string) (*sdklog.LoggerProvider, ShutdownFunc, error) {
+//
+// onFail (may be nil) is called once for each batch the exporter gave up on, after its own retries: how many records
+// were lost and why. Failed traces never reach it.
+func Setup(ctx context.Context, build string, onFail FailureFunc) (*sdklog.LoggerProvider, ShutdownFunc, error) {
 	noop := func(context.Context) error { return nil }
 
 	if !logsEnabled() {
@@ -106,7 +114,7 @@ func Setup(ctx context.Context, build string) (*sdklog.LoggerProvider, ShutdownF
 
 	lp := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)),
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(&reportingExporter{Exporter: exp, onFail: onFail})),
 	)
 	return lp, lp.Shutdown, nil
 }

@@ -120,3 +120,32 @@ func TestRecordsCarryTheComponentScope(t *testing.T) {
 		t.Fatalf("instrumentation scope = %q, want %q", got, want)
 	}
 }
+
+// The lost-records counter reaches the metrics registry as krateo_audit_records_lost_total{reason}.
+func TestLostIsServedOnTheMetricsRegistry(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	mp, err := MeterProvider(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mp.Shutdown(context.Background()) }()
+	l, err := NewLost(mp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Add(context.Background(), "connection_refused", 7)
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() == "krateo_audit_records_lost_total" {
+			m := mf.GetMetric()[0]
+			if m.GetCounter().GetValue() != 7 || m.GetLabel()[0].GetValue() != "connection_refused" {
+				t.Fatalf("series %v", m)
+			}
+			return
+		}
+	}
+	t.Fatal("krateo_audit_records_lost_total not served")
+}

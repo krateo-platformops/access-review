@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 
@@ -118,13 +120,6 @@ func main() {
 	}
 	defer func() { _ = traceShutdown(context.Background()) }()
 
-	lp, logShutdown, err := otellogging.Setup(otelCtx, build)
-	if err != nil {
-		log.Error(err, "Cannot setup OTel logs pipeline")
-		os.Exit(1)
-	}
-	defer func() { _ = logShutdown(context.Background()) }()
-
 	// The audit counters (excluded writes, incomplete records, unattached
 	// recorded markers) are served with the controller metrics on :8080.
 	mp, err := auditing.MeterProvider(metrics.Registry)
@@ -140,6 +135,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	lost, err := auditing.NewLost(mp)
+	if err != nil {
+		log.Error(err, "Cannot setup the audit metrics")
+		os.Exit(1)
+	}
+
+	lp, logShutdown, err := otellogging.Setup(otelCtx, build, otellogging.NewReporter(
+		func(m string) { log.Info(m) }, 10*time.Minute, time.Now,
+		func(n int, why otellogging.Failure) { lost.Add(context.Background(), why.Code, n) }))
+	if err != nil {
+		log.Error(err, "Cannot setup OTel logs pipeline")
+		os.Exit(1)
+	}
+	defer func() { _ = logShutdown(context.Background()) }()
+
 	// Schema v1, writer class controller: every record names this
 	// controller's ServiceAccount (downward API) as its actor.
 	var auditEmitter *audit.Emitter
@@ -150,6 +160,7 @@ func main() {
 				" is unset, so every audit record is marked krateo.audit.incomplete=actor")
 		}
 		auditEmitter = auditing.NewProviderEmitter(lp, actor, mp)
+		otel.SetErrorHandler(otellogging.ExportErrorHandler(func(m string) { log.Info(m) }, 10*time.Minute, time.Now))
 	}
 
 	if err := apis.AddToScheme(mgr.GetScheme()); err != nil {
