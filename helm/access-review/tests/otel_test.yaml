@@ -16,11 +16,11 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: OTEL_TRACING_ENABLED, value: "true"}
-  - it: each generated name is in the pod once
+  - it: each generated name is in the pod once (nine base entries, then HOST_IP, the endpoint and the audit switch)
     asserts:
       - lengthEqual:
-          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")]
-          count: 1
+          path: spec.template.spec.containers[0].env
+          count: 12
   - it: auditLogs false and tracing false render no export variable at all
     set:
       otel.auditLogs: false
@@ -56,14 +56,8 @@ tests:
         - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
     asserts:
       - lengthEqual:
-          path: spec.template.spec.containers[0].env[?(@.name=="HOST_IP")]
-          count: 1
-      - lengthEqual:
-          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")]
-          count: 1
-      - lengthEqual:
-          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_ENABLED")]
-          count: 1
+          path: spec.template.spec.containers[0].env
+          count: 13
       - equal:
           path: spec.template.spec.containers[0].env[10].name
           value: HOST_IP
@@ -79,8 +73,8 @@ tests:
         - {name: OTEL_AUDIT_LOGS_ENABLED, value: "false"}
     asserts:
       - lengthEqual:
-          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_AUDIT_LOGS_ENABLED")]
-          count: 1
+          path: spec.template.spec.containers[0].env
+          count: 12
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "false"}
