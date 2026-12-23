@@ -262,10 +262,14 @@ endpoint, headers or a record). Failed traces get their own sentence. The collec
   before the create: it anchors what the evidence said even after the
   ConfigMap is gone. Never on a Secret. A denied record carries no status code
   (no authority answered).
-- **Cause.** Every row carries `cause_ref`: the campaign reconciled, at the
-  generation reconciled. A revoke row names no decider. A reader joins it to
-  the signed request row of the `spec.decisions` write, over the campaign's
-  uid and generations.
+- **Cause.** Every row carries `cause_ref`. A revocation that a person decided
+  names the `AccessReviewDecision` that led to it (its uid and generation), one
+  decision for each grant, so two subjects of one binding name their own: a
+  reader joins it over the uid to the signed request row of the write that
+  created the decision, which names the person. The snapshot, the evidence
+  report, a kept deletion, a revocation by the deadline (`onExpiry: Revoke`)
+  and a decision written in `spec.decisions` (no object of its own) name the
+  campaign reconciled, at the generation reconciled.
 - **Target.** `object_ref` is the object written (the binding or the
   ConfigMap), with its uid and the resourceVersion read. `krateo.audit.preview`
   comes from the target Namespace's `krateo.io/purpose` label, read from the

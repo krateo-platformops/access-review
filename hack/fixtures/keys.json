@@ -43,13 +43,9 @@
     "columns[6].titleKey": "app.access-reviews.grants-table.column-decided-at"
   },
   "Table/access-review-grants-pending": {
-    "actions.rest[0].confirmation.messageKey": "app.access-reviews.grants-table.approve-confirm.message",
     "actions.rest[0].confirmation.okLabelKey": "app.access-reviews.grants-table.approve-confirm.ok",
-    "actions.rest[0].confirmation.titleKey": "app.access-reviews.grants-table.approve-confirm.title",
     "actions.rest[0].successMessageKey": "app.access-reviews.grants-table.approve-success",
-    "actions.rest[1].confirmation.messageKey": "app.access-reviews.grants-table.revoke-confirm.message",
     "actions.rest[1].confirmation.okLabelKey": "app.access-reviews.grants-table.revoke-confirm.ok",
-    "actions.rest[1].confirmation.titleKey": "app.access-reviews.grants-table.revoke-confirm.title",
     "actions.rest[1].successMessageKey": "app.access-reviews.grants-table.revoke-success",
     "columns[0].titleKey": "app.access-reviews.grants-table.column-who",
     "columns[1].titleKey": "app.access-reviews.grants-table.column-role",

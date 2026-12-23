@@ -7,6 +7,7 @@ import (
 
 	campaignv1alpha1 "github.com/krateo-platformops/access-review/apis/campaign/v1alpha1"
 	"github.com/krateo-platformops/access-review/internal/report"
+	"github.com/krateo-platformops/audit"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -30,6 +31,9 @@ const maxIgnored = 50
 // lagging cache must not make an approved grant look undecided at a deadline with onExpiry=Revoke.
 func (e *external) reviewDecisions(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord) (map[string]campaignv1alpha1.ReviewDecision, []string, error) {
 	out := decisionsByID(cr)
+	// Which decision led to each grant's revocation, for the audit record (audit.go, causeFor): only a decision
+	// that is an object has one. Rebuilt on every read, so a decision that stops counting stops being the cause.
+	e.decisionCauses = map[string]audit.CauseRef{}
 
 	var reader client.Reader = e.kube
 	if e.nsReader != nil {
@@ -68,6 +72,7 @@ func (e *external) reviewDecisions(ctx context.Context, cr *campaignv1alpha1.Acc
 			ReviewedAt: &at,
 			Comment:    d.Spec.Comment,
 		}
+		e.decisionCauses[g.ID] = decisionCauseOf(&d)
 	}
 	if len(ignored) > maxIgnored {
 		ignored = ignored[:maxIgnored]

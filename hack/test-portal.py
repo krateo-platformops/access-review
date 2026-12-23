@@ -16,7 +16,7 @@ env RENDERED_PORTAL        a file holding the chart rendered with portal.enabled
                            the chart can see whether `plain` exists (helm `lookup` returns nothing offline).
 env EXPECT_FORM            fenced (default) or plain: the form of the report text the render must hold. Offline it is always fenced.
 """
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 import jsonschema, yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -95,6 +95,7 @@ for d in widgets:
 
 # Every named ref resolves.
 by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+docs_by = by  # `by` is rebound further down, to rows by grant id
 plural = {"flexes": "Flex", "pageheaders": "PageHeader", "tables": "Table", "forms": "Form", "alerts": "Alert", "markdowns": "Markdown", "collapses": "Collapse"}
 for d in widgets:
     for it in (d["spec"].get("resourcesRefs") or {}).get("items", []):
@@ -169,6 +170,15 @@ check(d["found"] and len(d["pending"]) == 2 and d["decidedRows"] == [] and not d
 by = {r["grantId"]: r for r in d["pending"]}
 check(by["g1"]["canDecide"] == "true" and by["g2"]["canDecide"] == "false", "only the assigned reviewer is offered Approve and Revoke on a grant")
 check(all(r["me"] == "carol" and r["campaignName"] == "q" for r in d["pending"]) and "existing" not in d["pending"][0], "rows carry the caller and the campaign, and no list of existing decisions to resend")
+check(by["g1"]["scope"] == "in namespace t" and by["g2"]["scope"] == "cluster-wide", "each row says where the right applies: its namespace, or the whole cluster")
+# The confirmation of a final decision names WHOSE and WHICH right is meant, from the row's own cells.
+_cells = {c["valueKey"] for c in docs_by[("Table", "access-review-grants-pending")]["spec"]["widgetData"]["columns"]} | {"scope"}
+for a in docs_by[("Table", "access-review-grants-pending")]["spec"]["widgetData"]["actions"]["rest"]:
+    c = a["confirmation"]
+    text = c["title"] + " " + c["message"]
+    check(all(t in text for t in ("${subject}", "${role}", "${scope}")) and "titleKey" not in c and "messageKey" not in c,
+          f"the {a['id']} dialog names the person, the role and where, from the row (no catalog text that cannot hold them)")
+    check(set(re.findall(r"\$\{(\w+)\}", text)) <= _cells, f"the {a['id']} dialog uses only cells the row has")
 check(by["g2"]["subject"] == "ServiceAccount sa (ns)" and by["g1"]["binding"] == "RoleBinding t/rb" and by["g1"]["role"] == "ClusterRole krateo-role-operator", "subject, binding and role read plainly")
 d = read("carol", decs=[decision("g1", "carol")])
 check([r["grantId"] for r in d["pending"]] == ["g2"] and [r["grantId"] for r in d["decidedRows"]] == ["g1"] and d["decidedRows"][0]["decision"] == "Revoke" and d["decidedRows"][0]["reviewedBy"] == "carol" and d["decidedRows"][0]["reviewedAt"] == "2026-06-01T00:00:00Z", "a decision by the assigned reviewer moves the grant to the decided list, timed by the object")

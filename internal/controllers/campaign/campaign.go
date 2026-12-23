@@ -167,6 +167,9 @@ type external struct {
 	// nsReader reads Namespaces from the apiserver (uncached) for the
 	// records' preview key.
 	nsReader client.Reader
+	// decisionCauses is the cause_ref of the AccessReviewDecision in effect for each grant, by grant id, as the
+	// last reviewDecisions read found it (audit.go, causeFor).
+	decisionCauses map[string]audit.CauseRef
 	// previews memoizes the preview label per namespace for this reconcile.
 	previews map[string]audit.Preview
 	tracer   trace.Tracer

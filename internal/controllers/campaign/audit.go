@@ -103,13 +103,10 @@ func (e *external) preview(ctx context.Context, namespace string) audit.Preview 
 	return p
 }
 
-// causeOf is the cause_ref of every row (audit v0.5.0): the campaign this
-// reconcile acted on, at the generation it reconciled. A revoke row names no
-// decider. A reader joins it to the signed
-// request row of the spec.decisions write over the campaign's uid and the
-// generations up to this one (never a guessed "introducing"
-// generation). An expiry auto-revoke has no such write to join,
-// and its actor is the controller.
+// causeOf is the cause_ref of a row: the campaign this reconcile acted on, at the generation it reconciled.
+// It is the cause of the snapshot, the evidence report, a kept deletion and a revocation that nobody
+// decided (the deadline with onExpiry=Revoke), whose actor is the controller. A revocation that a person
+// decided carries the decision instead (decisionCauseOf, through causeFor).
 func causeOf(cr *campaignv1alpha1.AccessReviewCampaign) audit.CauseRef {
 	return audit.CauseRef{
 		Group:      campaignv1alpha1.Group,
@@ -119,6 +116,30 @@ func causeOf(cr *campaignv1alpha1.AccessReviewCampaign) audit.CauseRef {
 		UID:        string(cr.UID),
 		Generation: cr.Generation,
 	}
+}
+
+// decisionCauseOf is the cause_ref of a revocation that a person decided through an AccessReviewDecision: that
+// object, at the generation it was read. A reader joins it over its uid to the signed request row of the write that
+// created it, which names the person who decided. AccessReviewDecision is cluster-scoped: no namespace.
+func decisionCauseOf(d *campaignv1alpha1.AccessReviewDecision) audit.CauseRef {
+	return audit.CauseRef{
+		Group:      campaignv1alpha1.Group,
+		Version:    campaignv1alpha1.Version,
+		Resource:   "accessreviewdecisions",
+		Name:       d.Name,
+		UID:        string(d.UID),
+		Generation: d.Generation,
+	}
+}
+
+// causeFor is the cause_ref of the revocation of grant: the AccessReviewDecision that led to it when the decision
+// in effect is one (each grant its own, so two subjects of one binding each name theirs), the campaign otherwise
+// (a decision written in spec.decisions has no object of its own, and a deadline decides without one).
+func (e *external) causeFor(cr *campaignv1alpha1.AccessReviewCampaign, grantID string) audit.CauseRef {
+	if c, ok := e.decisionCauses[grantID]; ok {
+		return c
+	}
+	return causeOf(cr)
 }
 
 // contentSHA256 is the content hash (audit v0.6.0,
@@ -211,7 +232,7 @@ func refOf(b *bindingRevocation, resourceVersion string) bindingRef {
 // for a denied revocation) and its subject as the affected user.
 func (e *external) emitRevoke(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, b bindingRef, g report.GrantRecord, verb, outcome string, status int, body string) {
 	e.audit.Emit(ctx, audit.Event{
-		Cause:                 causeOf(cr),
+		Cause:                 e.causeFor(cr, g.ID),
 		Message:               body,
 		AffectedUser:          affectedUser(g),
 		Namespace:             b.namespace,
