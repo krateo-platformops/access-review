@@ -83,6 +83,7 @@ spec:
           subject: subjectOf,
           binding: ((.bindingKind | s) + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s)),
           role: ((.roleRef.kind | s) + " " + (.roleRef.name | s)),
+          scope: (if (.namespace // "") != "" then "in namespace " + .namespace else "cluster-wide" end),
           reviewer: (.reviewer | s),
           decision: (($dec.decision | s) | if . == "" then "Pending" else . end),
           reviewedBy: ($dec.reviewedBy | s),

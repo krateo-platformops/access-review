@@ -93,19 +93,17 @@ spec:
               value: '${ { campaign: .json.campaignName, grantID: .json.grantId, decision: "{{ if eq $verb "approve" }}Approve{{ else }}Revoke{{ end }}", reviewedBy: .json.me } }'
           confirmation:
 {{- if eq $verb "approve" }}
-            title: Keep this grant?
-            titleKey: app.access-reviews.grants-table.approve-confirm.title
-            message: Approving records that this person still needs this access. Nothing changes in the cluster. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
-            messageKey: app.access-reviews.grants-table.approve-confirm.message
+            {{- /* The words name WHOSE and WHICH right is meant (${subject}, ${role}, ${scope} are cells of the row), so no titleKey/messageKey here: the catalog text cannot hold a row's values. */}}
+            title: Keep ${subject}'s access?
+            message: Approving records that ${subject} still needs the role ${role} ${scope} (granted by ${binding}). Nothing changes in the cluster. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
             okLabel: Approve
             okLabelKey: app.access-reviews.grants-table.approve-confirm.ok
           successMessage: Grant approved
           successMessageKey: app.access-reviews.grants-table.approve-success
 {{- else }}
-            title: Revoke this grant?
-            titleKey: app.access-reviews.grants-table.revoke-confirm.title
-            message: The person loses this access. Krateo removes them from the role binding within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
-            messageKey: app.access-reviews.grants-table.revoke-confirm.message
+            {{- /* Same as the Keep dialog: the row's own values, no catalog keys. */}}
+            title: Revoke ${subject}'s access?
+            message: ${subject} loses the role ${role} ${scope}. Krateo removes them from the role binding ${binding} within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
             okLabel: Revoke
             okLabelKey: app.access-reviews.grants-table.revoke-confirm.ok
           successMessage: Revoke recorded. It is applied within a few minutes.
@@ -131,6 +129,7 @@ spec:
                cell("reviewedBy"; (.reviewedBy | dash)),
                (cell("reviewedAt"; (.reviewedAt | dash)) + (if .reviewedAt != "" then { format: "ago" } else {} end))
 {{- else }},
+               cell("scope"; .scope),
                cell("canDecide"; .canDecide),
                cell("grantId"; .grantId),
                cell("me"; .me),
