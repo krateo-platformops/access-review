@@ -51,6 +51,28 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.serviceAccountName
+            {{- /* The audit and trace export, from the typed values. A name that extraEnv also sets is not rendered here: extraEnv wins, and a name is never in the pod twice. */}}
+            {{- $own := list }}{{- range .Values.extraEnv }}{{ $own = append $own .name }}{{ end }}
+            {{- $export := or .Values.otel.auditLogs .Values.otel.tracing }}
+            {{- if and $export (not .Values.otel.endpoint) (not (has "HOST_IP" $own)) }}
+            # Node-local OTLP: HOST_IP must come before the endpoint, because $(VAR) expands only variables defined earlier in this list.
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            {{- end }}
+            {{- if and $export (not (has "OTEL_EXPORTER_OTLP_ENDPOINT" $own)) }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.otel.endpoint | default "http://$(HOST_IP):4318" | quote }}
+            {{- end }}
+            {{- if and .Values.otel.auditLogs (not (has "OTEL_AUDIT_LOGS_ENABLED" $own)) }}
+            - name: OTEL_AUDIT_LOGS_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if and .Values.otel.tracing (not (has "OTEL_TRACING_ENABLED" $own)) }}
+            - name: OTEL_TRACING_ENABLED
+              value: "true"
+            {{- end }}
             {{- range .Values.extraEnv }}
             {{- if has .name (list "POD_NAMESPACE" "POD_SERVICE_ACCOUNT") }}
             {{- fail (printf "extraEnv may not set %s: it names the audit actor of every record, and comes only from the pod's own fields (downward API)" .name) }}

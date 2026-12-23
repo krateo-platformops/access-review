@@ -57,8 +57,18 @@ rbac:
     groups:
       - admins
 
-# Extra env, e.g. OTEL_ENABLED / OTEL_EXPORTER_OTLP_ENDPOINT for the audit + trace plane:
-# the controller emits audit records only when OTEL_ENABLED is set.
+# OpenTelemetry export. The controller's audit records are the record an auditor reads, so they are on by default.
+otel:
+  # OTLP export of the audit records (OTEL_AUDIT_LOGS_ENABLED). The application log stays on stderr. The endpoint
+  # must accept OTLP logs; without a collector the controller works as before and says so once every ten minutes.
+  auditLogs: true
+  # OTLP export of traces (OTEL_TRACING_ENABLED). A separate switch, off as before.
+  tracing: false
+  # Empty: each pod sends to the OpenTelemetry agent on its own node, http://$(HOST_IP):4318 (HOST_IP is the node's
+  # address). Set a URL to override.
+  endpoint: ""
+
+# Extra env. A name set here wins over the one the chart renders from `otel`; it is never in the pod twice.
 extraEnv: []
 
 resources:

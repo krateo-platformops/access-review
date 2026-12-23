@@ -3,12 +3,14 @@ package logging
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
 )
@@ -84,5 +86,96 @@ func TestSetup_RecordReachesLogsPath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The gate: OTEL_AUDIT_LOGS_ENABLED wins over OTEL_LOGS_ENABLED, which wins over OTEL_ENABLED.
+func TestLogsEnabled_Precedence(t *testing.T) {
+	cases := []struct {
+		name                string
+		master, logs, audit string
+		want                bool
+	}{
+		{"nothing set", "", "", "", false},
+		{"master only", "true", "", "", true},
+		{"audit only", "", "", "true", true},
+		{"audit off beats master on", "true", "", "false", false},
+		{"audit on beats logs off", "", "false", "true", true},
+		{"logs off beats master on", "true", "false", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(EnvEnabled, c.master)
+			t.Setenv(EnvLogsEnabled, c.logs)
+			t.Setenv(EnvAuditLogsEnabled, c.audit)
+			if got := logsEnabled(); got != c.want {
+				t.Fatalf("logsEnabled() = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// With no collector every export fails; the notice is said once per period, not once per failure.
+func TestExportErrorHandler_SaysItOncePerPeriod(t *testing.T) {
+	var said []string
+	clock := time.Unix(1000, 0)
+	h := ExportErrorHandler(func(m string) { said = append(said, m) }, 10*time.Minute, func() time.Time { return clock })
+	for i := 0; i < 500; i++ {
+		h(io.EOF)
+	}
+	if len(said) != 1 || said[0] != FailureNotice {
+		t.Fatalf("500 failures in one instant: said %d times: %v", len(said), said)
+	}
+	clock = clock.Add(9 * time.Minute)
+	h(io.EOF)
+	if len(said) != 1 {
+		t.Fatalf("inside the period it said again: %d", len(said))
+	}
+	clock = clock.Add(2 * time.Minute)
+	h(io.EOF)
+	if len(said) != 2 {
+		t.Fatalf("after the period it should say again once: %d", len(said))
+	}
+}
+
+// No collector at all (nothing listens on the endpoint): the controller's pipeline sets up, takes the records and
+// fails each export quietly: the notice is said once for the whole burst, not once per record.
+func TestNoCollector_SaysItOnce(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close() // the port is now closed
+
+	t.Setenv(EnvEnabled, "")
+	t.Setenv(EnvLogsEnabled, "")
+	t.Setenv(EnvAuditLogsEnabled, "true")
+	t.Setenv(EnvOTLPLogsEndpoint, "")
+	t.Setenv(EnvOTLPEndpoint, "http://"+addr)
+
+	var mu sync.Mutex
+	var said []string
+	otel.SetErrorHandler(ExportErrorHandler(func(m string) { mu.Lock(); said = append(said, m); mu.Unlock() }, 10*time.Minute, time.Now))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	lp, shutdown, err := Setup(ctx, "test")
+	if err != nil || lp == nil {
+		t.Fatalf("Setup: lp %v, err %v", lp != nil, err)
+	}
+	for i := 0; i < 200; i++ {
+		var rec otellog.Record
+		rec.SetBody(attribute.StringValue("probe"))
+		lp.Logger("test").Emit(ctx, rec)
+		if i%50 == 49 {
+			_ = lp.ForceFlush(ctx) // several failed batches
+		}
+	}
+	_ = shutdown(ctx)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(said) != 1 || said[0] != FailureNotice {
+		t.Fatalf("200 records with no collector: the notice was said %d times: %v", len(said), said)
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 
@@ -150,6 +152,7 @@ func main() {
 				" is unset, so every audit record is marked krateo.audit.incomplete=actor")
 		}
 		auditEmitter = auditing.NewProviderEmitter(lp, actor, mp)
+		otel.SetErrorHandler(otellogging.ExportErrorHandler(func(m string) { log.Info(m) }, 10*time.Minute, time.Now))
 	}
 
 	if err := apis.AddToScheme(mgr.GetScheme()); err != nil {

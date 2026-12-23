@@ -16,6 +16,10 @@ package logging
 
 import (
 	"context"
+	"sync"
+	"time"
+
+	"go.opentelemetry.io/otel"
 
 	"github.com/krateo-platformops/access-review/internal/tracing"
 	"github.com/krateo-platformops/plumbing/env"
@@ -36,6 +40,11 @@ const (
 	// of EnvEnabled (OTEL_ENABLED) when unset; a per-signal value overrides
 	// the master. Default (with the master unset) is false.
 	EnvLogsEnabled = "OTEL_LOGS_ENABLED"
+
+	// EnvAuditLogsEnabled gates the audit records only (the application log stream stays on stderr; this
+	// controller sends nothing else over OTLP logs). It DEFAULTS to EnvLogsEnabled, which defaults to
+	// EnvEnabled; the chart's otel.auditLogs sets it. The name is the one core-provider uses.
+	EnvAuditLogsEnabled = "OTEL_AUDIT_LOGS_ENABLED"
 
 	// EnvOTLPEndpoint is the OTLP/HTTP collector endpoint. Consumed by the
 	// standard OTEL_EXPORTER_OTLP_ENDPOINT env contract via otlploghttp's
@@ -65,7 +74,7 @@ type ShutdownFunc func(context.Context) error
 // the per-signal var is unset. With both unset it is false, preserving the
 // default-off no-op guarantee.
 func logsEnabled() bool {
-	return env.Bool(EnvLogsEnabled, env.Bool(EnvEnabled, false))
+	return env.Bool(EnvAuditLogsEnabled, env.Bool(EnvLogsEnabled, env.Bool(EnvEnabled, false)))
 }
 
 // Setup wires an OTLP/HTTP log exporter + batch LoggerProvider with a Resource
@@ -134,4 +143,23 @@ func logsEndpointURL() (string, bool) {
 // Enabled reports whether the logs pipeline resolves to enabled.
 func Enabled() bool {
 	return logsEnabled()
+}
+
+// FailureNotice is the one line said when the audit records cannot be exported.
+const FailureNotice = "audit records are not reaching the OTLP endpoint (the controller keeps working; the records of this period are lost)"
+
+// ExportErrorHandler returns the handler for errors of the OTLP exporters: it says FailureNotice at most once per
+// every, however many records or batches fail, and says nothing else. Without it the SDK's default handler prints
+// one line per failed export. now is time.Now outside tests.
+func ExportErrorHandler(say func(string), every time.Duration, now func() time.Time) otel.ErrorHandlerFunc {
+	var mu sync.Mutex
+	var last time.Time
+	return func(error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if t := now(); last.IsZero() || t.Sub(last) >= every {
+			last = t
+			say(FailureNotice)
+		}
+	}
 }

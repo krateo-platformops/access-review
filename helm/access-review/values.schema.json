@@ -130,6 +130,15 @@
       },
       "additionalProperties": false
     },
+    "otel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auditLogs": {"type": "boolean", "default": true, "description": "OTLP export of the controller's audit records (OTEL_AUDIT_LOGS_ENABLED). The application log stays on stderr. The endpoint must accept OTLP logs."},
+        "tracing": {"type": "boolean", "default": false, "description": "OTLP export of traces (OTEL_TRACING_ENABLED)."},
+        "endpoint": {"type": "string", "default": "", "description": "OTLP/HTTP endpoint. Empty: the OpenTelemetry agent on the pod's own node, http://$(HOST_IP):4318."}
+      }
+    },
     "extraEnv": {
       "type": "array",
       "description": "Kubernetes EnvVar entries, closed: mirrored by the installer's componentValues.",

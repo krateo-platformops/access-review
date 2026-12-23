@@ -221,9 +221,13 @@ named in a campaign who is not in those groups cannot decide from the portal.
 
 Every write the controller makes is one OTLP audit record, on
 [`krateo-platformops/audit`](https://github.com/krateo-platformops/audit)
-v0.6.0, schema v1, writer class `controller`. Records go out when
-`OTEL_ENABLED` is set, which the chart passes through `extraEnv` (with
-`OTEL_EXPORTER_OTLP_ENDPOINT`); the collector routes them to `krateo_audit`.
+v0.6.0, schema v1, writer class `controller`. Records go out by default: the chart's `otel.auditLogs`
+(default `true`) sets `OTEL_AUDIT_LOGS_ENABLED`, and `otel.endpoint` (default empty, which is
+`http://$(HOST_IP):4318`, the OpenTelemetry agent on the pod's own node) sets the OTLP endpoint. Traces are a
+separate switch, `otel.tracing` (default `false`). An installation that already sets any of these names in
+`extraEnv` keeps its value: a name set there is not rendered a second time. Without a collector the controller
+works as before; it says once every ten minutes that the records are not reaching the endpoint, not once per
+record. The collector routes the records to `krateo_audit`.
 
 | `krateo.action` | write | verb | outcomes | body (closed set) |
 |---|---|---|---|---|

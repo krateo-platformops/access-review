@@ -1,0 +1,74 @@
+suite: otel export is typed, on by default for the audit records, and extraEnv wins
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: by default the audit records go to the node-local agent, traces stay off
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_TRACING_ENABLED, value: "true"}
+  - it: each generated name is in the pod once
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")]
+          count: 1
+  - it: auditLogs false and tracing false render no export variable at all
+    set:
+      otel.auditLogs: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "true"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
+  - it: tracing is its own switch
+    set:
+      otel.tracing: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_TRACING_ENABLED, value: "true"}
+  - it: an explicit endpoint replaces the node-local one and needs no HOST_IP
+    set:
+      otel.endpoint: http://collector.example:4318
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://collector.example:4318"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+  - it: an installation that already sets the three variables in extraEnv gets no name twice and keeps its values
+    set:
+      extraEnv:
+        - {name: OTEL_ENABLED, value: "true"}
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318"}
+        - {name: OTEL_AUDIT_LOGS_ENABLED, value: "true"}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")]
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_AUDIT_LOGS_ENABLED")]
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_ENABLED")]
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318"}
+  - it: the schema is closed
+    set:
+      otel.bogus: 1
+    asserts:
+      - failedTemplate: {}
