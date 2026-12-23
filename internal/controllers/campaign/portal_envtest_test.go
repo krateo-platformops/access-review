@@ -283,7 +283,7 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 	// A name that is not <campaign>-<grantID>.
 	bad := build("revoke", "g9", "alice")
 	bad.SetName("something-else")
-	if err := alice.Create(ctx, bad); err == nil || !strings.Contains(err.Error(), "a decision is named") {
+	if err := alice.Create(ctx, bad); err == nil || !strings.Contains(err.Error(), "metadata.name must be spec.campaign and spec.grantID") {
 		t.Fatalf("a mis-named decision: want the admission denial, got %v", err)
 	}
 	// Decisions are never changed or removed by an admin.
