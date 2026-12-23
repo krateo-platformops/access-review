@@ -439,6 +439,7 @@ func (e *external) deleteBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 		e.log.Info("Revoked grant", "kind", g.BindingKind, "namespace", g.Namespace, "name", g.Name,
 			"subject", g.SubjectKind+"/"+g.SubjectName)
 		e.rec.Event(cr, plumbingevent.Normal(reasonGrantRevoked, actionRevokeGrant, msg))
+		e.rememberBinding(g.ID, ref)
 		e.emitRevoke(ctx, cr, ref, g, verbDelete, audit.OutcomeSuccess, 0, bodyGrantRevoked)
 	}
 	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, b.grants)
@@ -474,6 +475,7 @@ func (e *external) updateBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 		e.log.Info("Revoked grant subject", "kind", g.BindingKind, "namespace", g.Namespace, "name", g.Name,
 			"subject", g.SubjectKind+"/"+g.SubjectName)
 		e.rec.Event(cr, plumbingevent.Normal(reasonGrantRevoked, actionRevokeGrant, msg))
+		e.rememberBinding(g.ID, ref)
 		e.emitRevoke(ctx, cr, ref, g, verbUpdate, audit.OutcomeSuccess, 0, bodyGrantRevoked)
 	}
 	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, b.grants)

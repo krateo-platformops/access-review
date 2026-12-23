@@ -171,6 +171,9 @@ type external struct {
 	// decisionCauses is the cause_ref of the AccessReviewDecision in effect for each grant, by grant id, as the
 	// last reviewDecisions read found it (audit.go, causeFor).
 	decisionCauses map[string]audit.CauseRef
+	// actedBindings is the binding each revoked grant was removed from, by grant id, as it was read before the write
+	// (its uid is what the decision record names, and the binding may be gone by the time the report closes).
+	actedBindings map[string]bindingRef
 	// previews memoizes the preview label per namespace for this reconcile.
 	previews map[string]audit.Preview
 	tracer   trace.Tracer
@@ -850,6 +853,10 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	// report, which closes the campaign. The checksummed evidence
 	// ConfigMap is kept as-is; the audit stream is emitted alongside it.
 	e.emitConfigMap(ctx, cr, cm, auditActionEvidence, verbCreate, audit.OutcomeSuccess, 0, bodyEvidenceRecorded, sum)
+
+	// One record per decided grant: the decision itself (keep or revoke, who, on whom), written once, at the
+	// close, because the evidence ConfigMap is created exactly once.
+	e.emitDecisions(ctx, cr, ev)
 	return nil
 }
 

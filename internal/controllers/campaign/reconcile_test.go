@@ -331,6 +331,12 @@ func TestMethodOnlyOnWritesThatWereSent(t *testing.T) {
 	for _, r := range f.rec.Records() {
 		a := attrMap(r)
 		_, has := a[audit.KeyHTTPMethod]
+		if a[audit.KeyAction] == audit.ActionCampaignDecide {
+			if has {
+				t.Errorf("a decision sends nothing, but carries http.request.method")
+			}
+			continue
+		}
 		if sent := a[audit.KeyOutcome] != audit.OutcomeDenied; has != sent {
 			t.Errorf("%s %s %s: http.request.method present %v, want %v", a[audit.KeyAction], a[audit.KeyVerb], a[audit.KeyOutcome], has, sent)
 		}

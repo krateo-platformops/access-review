@@ -81,7 +81,7 @@ func TestRevokeRecordNamesTheDecision(t *testing.T) {
 	// the snapshot and the evidence report keep naming the campaign
 	for _, r := range f.rec.Records() {
 		a := attrMap(r)
-		if a[audit.KeyAction] == auditActionRevoke {
+		if a[audit.KeyAction] == auditActionRevoke || a[audit.KeyAction] == audit.ActionCampaignDecide {
 			continue
 		}
 		if a[audit.KeyCauseResource] != "accessreviewcampaigns" || a[audit.KeyCauseUID] != testCampaignUID {
