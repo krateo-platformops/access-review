@@ -48,25 +48,42 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
-  - it: an installation that already sets the three variables in extraEnv gets no name twice and keeps its values
+  - it: OVH's three entries in extraEnv (HOST_IP, OTEL_ENABLED, the endpoint): no name twice, HOST_IP before the endpoint, values kept
     set:
       extraEnv:
+        - {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
         - {name: OTEL_ENABLED, value: "true"}
-        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318"}
-        - {name: OTEL_AUDIT_LOGS_ENABLED, value: "true"}
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
     asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env[?(@.name=="HOST_IP")]
+          count: 1
       - lengthEqual:
           path: spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")]
           count: 1
       - lengthEqual:
-          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_AUDIT_LOGS_ENABLED")]
-          count: 1
-      - lengthEqual:
           path: spec.template.spec.containers[0].env[?(@.name=="OTEL_ENABLED")]
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].env[10].name
+          value: HOST_IP
+      - equal:
+          path: spec.template.spec.containers[0].env[12].name
+          value: OTEL_EXPORTER_OTLP_ENDPOINT
+      - equal:
+          path: spec.template.spec.containers[0].env[12].value
+          value: "http://$(HOST_IP):4318"
+  - it: a name set in extraEnv that the chart would render too (OTEL_AUDIT_LOGS_ENABLED) is not there twice
+    set:
+      extraEnv:
+        - {name: OTEL_AUDIT_LOGS_ENABLED, value: "false"}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_AUDIT_LOGS_ENABLED")]
           count: 1
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318"}
+          content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "false"}
   - it: the schema is closed
     set:
       otel.bogus: 1
