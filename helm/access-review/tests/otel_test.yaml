@@ -48,7 +48,7 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
-  - it: OVH's three entries in extraEnv (HOST_IP, OTEL_ENABLED, the endpoint): no name twice, HOST_IP before the endpoint, values kept
+  - it: "OVH's three entries in extraEnv (HOST_IP, OTEL_ENABLED, the endpoint) - no name twice, HOST_IP before the endpoint, values kept"
     set:
       extraEnv:
         - {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
