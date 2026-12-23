@@ -75,6 +75,11 @@ func NewEmitter(logger log.Logger, actor string, mp metric.MeterProvider) *audit
 // from "the trail missed it".
 const MetricExcluded = "krateo.audit.writes.excluded"
 
+// MetricRecordsLost counts audit records the OTLP exporter gave up on (after its own retries), by reason code:
+// connection_refused, timeout, name_not_resolved, http_<status>, temporary_status, other. An alarm on a rate above
+// zero is how a missing collector is noticed.
+const MetricRecordsLost = "krateo.audit.records.lost"
+
 // Reasons a write is excluded.
 const (
 	// ReasonUnchanged: the reconcile found the desired state in effect and
@@ -106,6 +111,30 @@ func NewExcluded(mp metric.MeterProvider) (*Excluded, error) {
 		return nil, fmt.Errorf("cannot register %s: %w", MetricExcluded, err)
 	}
 	return &Excluded{c: c}, nil
+}
+
+// Lost is the lost-records counter. A nil *Lost counts nothing.
+type Lost struct{ c metric.Int64Counter }
+
+// NewLost registers the counter on mp (the global MeterProvider when nil).
+func NewLost(mp metric.MeterProvider) (*Lost, error) {
+	if mp == nil {
+		mp = otel.GetMeterProvider()
+	}
+	c, err := mp.Meter("github.com/krateo-platformops/access-review/auditing").Int64Counter(MetricRecordsLost,
+		metric.WithDescription("Audit records the OTLP exporter gave up on after its retries, by reason."))
+	if err != nil {
+		return nil, fmt.Errorf("cannot register %s: %w", MetricRecordsLost, err)
+	}
+	return &Lost{c: c}, nil
+}
+
+// Add counts n lost records for the reason code.
+func (l *Lost) Add(ctx context.Context, reason string, n int) {
+	if l == nil || n <= 0 {
+		return
+	}
+	l.c.Add(ctx, int64(n), metric.WithAttributes(attribute.String("reason", reason)))
 }
 
 // Add counts n excluded writes of action for reason.

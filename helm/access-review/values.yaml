@@ -60,9 +60,10 @@ rbac:
 # OpenTelemetry export. The controller's audit records are the record an auditor reads, so they are on by default.
 otel:
   # OTLP export of the audit records (OTEL_AUDIT_LOGS_ENABLED). The application log stays on stderr. The endpoint
-  # must accept OTLP logs; without a collector the controller works as before and says so once every ten minutes.
+  # must accept OTLP logs; without a collector the controller works as before, counts the lost records in krateo_audit_records_lost_total and says so once every ten minutes.
   auditLogs: true
-  # OTLP export of traces (OTEL_TRACING_ENABLED). A separate switch, off as before.
+  # OTLP export of traces (OTEL_TRACING_ENABLED). A separate switch, off as before. Note that OTEL_ENABLED=true in
+  # extraEnv also switches traces on; auditLogs: false only switches the audit records off.
   tracing: false
   # Empty: each pod sends to the OpenTelemetry agent on its own node, http://$(HOST_IP):4318 (HOST_IP is the node's
   # address). Set a URL to override.

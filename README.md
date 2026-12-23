@@ -225,9 +225,17 @@ v0.6.0, schema v1, writer class `controller`. Records go out by default: the cha
 (default `true`) sets `OTEL_AUDIT_LOGS_ENABLED`, and `otel.endpoint` (default empty, which is
 `http://$(HOST_IP):4318`, the OpenTelemetry agent on the pod's own node) sets the OTLP endpoint. Traces are a
 separate switch, `otel.tracing` (default `false`). An installation that already sets any of these names in
-`extraEnv` keeps its value: a name set there is not rendered a second time. Without a collector the controller
-works as before; it says once every ten minutes that the records are not reaching the endpoint, not once per
-record. The collector routes the records to `krateo_audit`.
+`extraEnv` keeps its value: a name set there is not rendered a second time. `otel.auditLogs: false` always
+renders `OTEL_AUDIT_LOGS_ENABLED=false`, which wins over `OTEL_ENABLED=true` in `extraEnv`; that master switch
+also switches traces on, so `otel.tracing` is not rendered as "false". The chart's `HOST_IP` is placed before
+`extraEnv`, and its endpoint after it, so an `extraEnv` entry with only `HOST_IP`, or only an endpoint that uses
+`$(HOST_IP)`, works. Without a collector the controller works as before. The exporter retries for about a
+minute; a batch it then gives up on is lost. Each lost record is counted in
+`krateo_audit_records_lost_total{reason}` (`connection_refused`, `timeout`, `name_not_resolved`, `http_<status>`,
+`temporary_status`, `other`; records dropped by a full queue before an export are not counted), and the log says
+once every ten minutes that records were lost, with the reason and the number since the last notice (never the
+endpoint, headers or a record). Failed traces get their own sentence. The collector routes the records to
+`krateo_audit`.
 
 | `krateo.action` | write | verb | outcomes | body (closed set) |
 |---|---|---|---|---|

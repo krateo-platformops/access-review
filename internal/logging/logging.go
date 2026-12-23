@@ -16,10 +16,6 @@ package logging
 
 import (
 	"context"
-	"sync"
-	"time"
-
-	"go.opentelemetry.io/otel"
 
 	"github.com/krateo-platformops/access-review/internal/tracing"
 	"github.com/krateo-platformops/plumbing/env"
@@ -86,7 +82,10 @@ func logsEnabled() bool {
 // the pre-OTel binary.
 //
 // build is the access-review build string, recorded as service.version.
-func Setup(ctx context.Context, build string) (*sdklog.LoggerProvider, ShutdownFunc, error) {
+//
+// onFail (may be nil) is called once for each batch the exporter gave up on, after its own retries: how many records
+// were lost and why. Failed traces never reach it.
+func Setup(ctx context.Context, build string, onFail FailureFunc) (*sdklog.LoggerProvider, ShutdownFunc, error) {
 	noop := func(context.Context) error { return nil }
 
 	if !logsEnabled() {
@@ -115,7 +114,7 @@ func Setup(ctx context.Context, build string) (*sdklog.LoggerProvider, ShutdownF
 
 	lp := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)),
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(&reportingExporter{Exporter: exp, onFail: onFail})),
 	)
 	return lp, lp.Shutdown, nil
 }
@@ -143,23 +142,4 @@ func logsEndpointURL() (string, bool) {
 // Enabled reports whether the logs pipeline resolves to enabled.
 func Enabled() bool {
 	return logsEnabled()
-}
-
-// FailureNotice is the one line said when the audit records cannot be exported.
-const FailureNotice = "audit records are not reaching the OTLP endpoint (the controller keeps working; the records of this period are lost)"
-
-// ExportErrorHandler returns the handler for errors of the OTLP exporters: it says FailureNotice at most once per
-// every, however many records or batches fail, and says nothing else. Without it the SDK's default handler prints
-// one line per failed export. now is time.Now outside tests.
-func ExportErrorHandler(say func(string), every time.Duration, now func() time.Time) otel.ErrorHandlerFunc {
-	var mu sync.Mutex
-	var last time.Time
-	return func(error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if t := now(); last.IsZero() || t.Sub(last) >= every {
-			last = t
-			say(FailureNotice)
-		}
-	}
 }

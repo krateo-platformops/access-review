@@ -16,21 +16,93 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: OTEL_TRACING_ENABLED, value: "true"}
-  - it: each generated name is in the pod once (nine base entries, then HOST_IP, the endpoint and the audit switch)
+  - it: each generated name is in the pod once, HOST_IP before the endpoint (nine base entries, HOST_IP, the audit switch, the endpoint)
     asserts:
       - lengthEqual:
           path: spec.template.spec.containers[0].env
           count: 12
-  - it: auditLogs false and tracing false render no export variable at all
+      - equal:
+          path: spec.template.spec.containers[0].env[9].name
+          value: HOST_IP
+      - equal:
+          path: spec.template.spec.containers[0].env[11].name
+          value: OTEL_EXPORTER_OTLP_ENDPOINT
+  - it: auditLogs false renders the switch as "false" (so it also wins over OTEL_ENABLED in extraEnv) and no endpoint
     set:
       otel.auditLogs: false
     asserts:
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "true"}
+          content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "false"}
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
+  - it: auditLogs false with OTEL_ENABLED=true in extraEnv - the audit switch is "false", the master stays as the operator set it
+    set:
+      otel.auditLogs: false
+      extraEnv:
+        - {name: OTEL_ENABLED, value: "true"}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_AUDIT_LOGS_ENABLED, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_ENABLED, value: "true"}
+  - it: only HOST_IP in extraEnv - the chart's endpoint comes AFTER it
+    set:
+      extraEnv:
+        - {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 12
+      - equal:
+          path: spec.template.spec.containers[0].env[10].name
+          value: HOST_IP
+      - equal:
+          path: spec.template.spec.containers[0].env[11].name
+          value: OTEL_EXPORTER_OTLP_ENDPOINT
+  - it: only an endpoint of their own that uses $(HOST_IP) - the chart's HOST_IP comes BEFORE it
+    set:
+      extraEnv:
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4319"}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 12
+      - equal:
+          path: spec.template.spec.containers[0].env[9].name
+          value: HOST_IP
+      - equal:
+          path: spec.template.spec.containers[0].env[11].name
+          value: OTEL_EXPORTER_OTLP_ENDPOINT
+      - equal:
+          path: spec.template.spec.containers[0].env[11].value
+          value: "http://$(HOST_IP):4319"
+  - it: only an endpoint of their own without $(HOST_IP) - no HOST_IP is rendered
+    set:
+      extraEnv:
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://collector.example:4318"}
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+  - it: both HOST_IP and the endpoint in extraEnv, in their order - nothing of the chart's but the audit switch
+    set:
+      extraEnv:
+        - {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 12
+      - equal:
+          path: spec.template.spec.containers[0].env[10].name
+          value: HOST_IP
+      - equal:
+          path: spec.template.spec.containers[0].env[11].name
+          value: OTEL_EXPORTER_OTLP_ENDPOINT
   - it: tracing is its own switch
     set:
       otel.tracing: true
