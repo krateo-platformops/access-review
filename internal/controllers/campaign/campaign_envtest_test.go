@@ -542,10 +542,10 @@ func TestCampaign_EnvtestRestrictedControllerRBAC(t *testing.T) {
 	if len(cr2.Status.ManualActions) != 1 || cr2.Status.ManualActions[0].Name != "edit-a" {
 		t.Fatalf("status.manualActions = %+v", cr2.Status.ManualActions)
 	}
-	// snapshot, 3 revocations (2 updates and 1 delete), 1 denied, evidence.
+	// snapshot, 3 revocations (2 updates and 1 delete), 1 denied, evidence, and one decision per grant (7).
 	recs := auditRec.Records()
-	if len(recs) != 6 {
-		t.Fatalf("got %d audit records, want 6", len(recs))
+	if len(recs) != 6+7 {
+		t.Fatalf("got %d audit records, want 13", len(recs))
 	}
 	for _, r := range recs {
 		audittest.AssertConformant(t, audit.WriterController, r)
