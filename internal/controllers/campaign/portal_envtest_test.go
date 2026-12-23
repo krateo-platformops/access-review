@@ -269,7 +269,7 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 	// Wait until the admission policy is enforcing, with a dry run so nothing is stored.
 	waitDenied(ctx, t, alice, build("approve", "g1", "carol"))
 	// A spoofed reviewedBy: alice sends carol's name.
-	if err := alice.Create(ctx, build("approve", "g1", "carol")); err == nil || !strings.Contains(err.Error(), "reviewedBy must be the requester") {
+	if err := alice.Create(ctx, build("approve", "g1", "carol")); err == nil || !strings.Contains(err.Error(), "spec.reviewedBy must be the authenticated requester") {
 		t.Fatalf("a spoofed reviewedBy: want the admission denial, got %v", err)
 	}
 	// The genuine one.
@@ -283,7 +283,7 @@ func TestCampaign_EnvtestAdminPortalGrants(t *testing.T) {
 	// A name that is not <campaign>-<grantID>.
 	bad := build("revoke", "g9", "alice")
 	bad.SetName("something-else")
-	if err := alice.Create(ctx, bad); err == nil || !strings.Contains(err.Error(), "a decision is named") {
+	if err := alice.Create(ctx, bad); err == nil || !strings.Contains(err.Error(), "metadata.name must be spec.campaign and spec.grantID") {
 		t.Fatalf("a mis-named decision: want the admission denial, got %v", err)
 	}
 	// Decisions are never changed or removed by an admin.
@@ -524,7 +524,7 @@ func waitDenied(ctx context.Context, t *testing.T, c client.Client, u *unstructu
 	t.Helper()
 	for i := 0; i < 150; i++ {
 		probe := u.DeepCopy()
-		if err := c.Create(ctx, probe, client.DryRunAll); err != nil && strings.Contains(err.Error(), "reviewedBy must be the requester") {
+		if err := c.Create(ctx, probe, client.DryRunAll); err != nil && strings.Contains(err.Error(), "spec.reviewedBy must be the authenticated requester") {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
