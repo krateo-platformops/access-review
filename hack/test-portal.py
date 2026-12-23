@@ -178,6 +178,7 @@ for a in docs_by[("Table", "access-review-grants-pending")]["spec"]["widgetData"
     text = c["title"] + " " + c["message"]
     check(all(t in text for t in ("${subject}", "${role}", "${scope}")) and "titleKey" not in c and "messageKey" not in c,
           f"the {a['id']} dialog names the person, the role and where, from the row (no catalog text that cannot hold them)")
+    check(c["title"].startswith(c["okLabel"] + " "), f"the {a['id']} dialog's button repeats the verb of its title ({c['okLabel']!r})")
     check(set(re.findall(r"\$\{(\w+)\}", text)) <= _cells, f"the {a['id']} dialog uses only cells the row has")
 check(by["g2"]["subject"] == "ServiceAccount sa (ns)" and by["g1"]["binding"] == "RoleBinding t/rb" and by["g1"]["role"] == "ClusterRole krateo-role-operator", "subject, binding and role read plainly")
 d = read("carol", decs=[decision("g1", "carol")])
