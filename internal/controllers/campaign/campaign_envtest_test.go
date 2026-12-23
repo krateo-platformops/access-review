@@ -544,7 +544,63 @@ func TestCampaign_EnvtestRestrictedControllerRBAC(t *testing.T) {
 	}
 	// snapshot, 3 revocations (2 updates and 1 delete), 1 denied, evidence, and one decision per grant (7).
 	recs := auditRec.Records()
-	if len(recs) != 6+7 {
+	perAction := map[string]int{}
+	for _, r := range recs {
+		perAction[attrMap(r)[audit.KeyAction]]++
+	}
+	wantPerAction := map[string]int{auditActionSnapshot: 1, auditActionRevoke: 3 + 1, auditActionEvidence: 1, audit.ActionCampaignDecide: 7}
+	if len(perAction) != len(wantPerAction) {
+		t.Fatalf("records per action = %v, want %v", perAction, wantPerAction)
+	}
+	for a, n := range wantPerAction {
+		if perAction[a] != n {
+			t.Fatalf("records per action = %v, want %v", perAction, wantPerAction)
+		}
+	}
+	// The seven decisions as a set: one per grant (binding uid, subject, decision), no grant twice.
+	type decisionKey struct{ bindingUID, subject, decision string }
+	gotDecisions := map[decisionKey]bool{}
+	for _, r := range decides(recs) {
+		a := attrMap(r)
+		k := decisionKey{a[audit.KeyObjectUID], a[audit.KeyReviewSubjectName], a[audit.KeyReviewDecision]}
+		if k.bindingUID == "" {
+			t.Fatalf("decision without a binding uid: %v", a)
+		}
+		if gotDecisions[k] {
+			t.Fatalf("grant decided twice: %+v", k)
+		}
+		gotDecisions[k] = true
+	}
+	if len(gotDecisions) != 7 {
+		t.Fatalf("%d distinct decisions, want 7: %v", len(gotDecisions), gotDecisions)
+	}
+	// They match the evidence's seven grants, by subject and decision (the reviewer's decision, also where the revocation needed a person).
+	for _, g := range ev.Grants {
+		want := "keep"
+		if g.Decision == campaignv1alpha1.DecisionRevoke {
+			want = "revoke"
+		}
+		n := 0
+		for k := range gotDecisions {
+			if k.subject == g.SubjectName && k.decision == want {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("grant %s (%s): %d decisions %q in the audit trail, want exactly 1", g.ID, g.SubjectName, n, want)
+		}
+	}
+	if len(ev.Grants) != 7 {
+		t.Fatalf("evidence has %d grants, want 7", len(ev.Grants))
+	}
+	// A second reconcile of the closed campaign, nothing changed: no record is added.
+	if err := e.Update(ctx, cr2); err != nil {
+		t.Fatalf("second reconcile: %v", err)
+	}
+	if again := auditRec.Records(); len(again) != len(recs) {
+		t.Fatalf("a second reconcile changed the audit trail from %d to %d records", len(recs), len(again))
+	}
+	if len(recs) != 13 {
 		t.Fatalf("got %d audit records, want 13", len(recs))
 	}
 	for _, r := range recs {
