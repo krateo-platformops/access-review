@@ -123,6 +123,8 @@ an assembly renames the capability roles, keep this list in step.
 `portal.enabled=true` ships the **Access reviews** page (needs the portal's widget CRDs, `frontend-crds`, in
 the cluster, so it is off by default):
 
+**Languages.** Every text of the page has a catalog key (`app.access-reviews.*`) beside its English text, including the state words, the counts and the sentences built from a campaign's data; `helm/access-review/tests/translation-keys.txt` lists them and `hack/test-keys.py` and `hack/test-portal.py` keep the keys and the English text in step. The portal shows the person's language from frontend 1.8.245 (the catalog entries); on an older portal, or where the catalog has no entry, the English text is shown as before. The `<field>Params` fields the keys use need frontend-crds 1.8.199 or later, and this chart already requires 1.8.232.
+
 - `/access-reviews`: the campaigns (title, scope, state, decided of total, revoked, deadline) and a
   **Start review** form (namespaces, cluster-wide bindings, who to review, reviewers, deadline, what happens
   to grants nobody decided). The form creates the `AccessReviewCampaign` as the signed-in person.
