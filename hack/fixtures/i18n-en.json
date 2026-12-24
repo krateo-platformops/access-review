@@ -84,6 +84,7 @@
   "app.access-reviews.start-form.reviewers.label": "Reviewers",
   "app.access-reviews.start-form.subject-kinds.description": "Users and groups by default. Add service accounts to review those too.",
   "app.access-reviews.start-form.subject-kinds.label": "Who to review",
+  "app.access-reviews.start-form.success": "Review started. Open it from the list.",
   "app.access-reviews.start-form.title.description": "Shown on the list and kept in the evidence report.",
   "app.access-reviews.start-form.title.label": "Title"
 }

@@ -83,5 +83,6 @@ app.access-reviews.start-form.reviewers.description
 app.access-reviews.start-form.reviewers.label
 app.access-reviews.start-form.subject-kinds.description
 app.access-reviews.start-form.subject-kinds.label
+app.access-reviews.start-form.success
 app.access-reviews.start-form.title.description
 app.access-reviews.start-form.title.label

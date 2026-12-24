@@ -28,6 +28,7 @@
     "actions.rest[0].confirmation.messageKey": "app.access-reviews.start-form.confirm.message",
     "actions.rest[0].confirmation.okLabelKey": "app.access-reviews.start-form.confirm.ok",
     "actions.rest[0].confirmation.titleKey": "app.access-reviews.start-form.confirm.title",
+    "actions.rest[0].successMessageKey": "app.access-reviews.start-form.success",
     "schema.properties.deadline.descriptionKey": "app.access-reviews.start-form.deadline.description",
     "schema.properties.deadline.titleKey": "app.access-reviews.start-form.deadline.label",
     "schema.properties.description.descriptionKey": "app.access-reviews.start-form.purpose.description",
