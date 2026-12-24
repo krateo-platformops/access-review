@@ -221,7 +221,7 @@ named in a campaign who is not in those groups cannot decide from the portal.
 
 Every write the controller makes is one OTLP audit record, on
 [`krateo-platformops/audit`](https://github.com/krateo-platformops/audit)
-v0.30.0 (release candidate until the final version is tagged), schema v1, writer class `controller`. Records go out by default: the chart's `otel.auditLogs`
+v0.30.0, schema v1, writer class `controller`. Records go out by default: the chart's `otel.auditLogs`
 (default `true`) sets `OTEL_AUDIT_LOGS_ENABLED`, and `otel.endpoint` (default empty, which is
 `http://$(HOST_IP):4318`, the OpenTelemetry agent on the pod's own node) sets the OTLP endpoint. Traces are a
 separate switch, `otel.tracing` (default `false`). An installation that already sets any of these names in
