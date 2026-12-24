@@ -67,7 +67,7 @@ jobs:
         run: |
           kind create cluster --name admission-text --kubeconfig "$RUNNER_TEMP/kind-adm.kubeconfig"
           KUBECONFIG="$RUNNER_TEMP/kind-adm.kubeconfig" hack/e2e-admission-text.sh
-      - name: report text form against a real apiserver (fenced on frontend-crds 1.8.193, plain with Download on 1.8.232)
+      - name: report text form against a real apiserver (fenced on frontend-crds 1.8.199, plain with Download on 1.8.232)
         # helm's lookup returns nothing offline, so the chart's choice between the two forms of the report text is only
         # visible when rendering against a cluster that holds the Markdown CRD of one portal version or the other.
         run: |

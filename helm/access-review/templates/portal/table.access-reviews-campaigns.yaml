@@ -44,15 +44,23 @@ spec:
     - forPath: dataSource
       expression: >
         ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def kcell(k; v; key): cell(k; v) + { stringValueKey: key };
+           def pcell(k; v; key; params): kcell(k; v; key) + { stringValueParams: params };
+           def inset($set): . as $x | any($set[]; . == $x);
            def dash: if . == "" then "—" else . end;
            [ (.campaigns // [])[] | [
                cell("title"; .title),
-               cell("scope"; .scope),
-               cell("phase"; .phase),
-               cell("progress"; (.decided | tostring) + " of " + (.total | tostring)),
+               (if .namespaces == "" and (.clusterWide | not) then kcell("scope"; .scope; "app.access-reviews.campaigns-table.scope-all")
+                elif .namespaces == "" then kcell("scope"; .scope; "app.access-reviews.campaigns-table.scope-all-cluster")
+                elif .clusterWide then pcell("scope"; .scope; "app.access-reviews.campaigns-table.scope-namespaces-cluster"; { namespaces: .namespaces })
+                else cell("scope"; .scope) end),
+               (if .blocked then pcell("phase"; .phase; "app.access-reviews.campaigns-table.state-blocked"; { phase: .phaseCode })
+                elif (.phaseCode | inset(["Open", "InReview", "Closed"])) then kcell("phase"; .phase; "app.access-reviews.phase." + .phaseCode)
+                else cell("phase"; .phase) end),
+               pcell("progress"; (.decided | tostring) + " of " + (.total | tostring); "app.access-reviews.campaigns-table.progress"; { decided: .decided, total: .total }),
                cell("revoked"; .revoked),
                (cell("deadline"; (.deadline | dash)) + (if .deadline != "" then { format: "date" } else {} end)),
-               cell("onExpiry"; .onExpiry),
+               (if (.onExpiry | inset(["Keep", "Revoke"])) then kcell("onExpiry"; .onExpiry; "app.access-reviews.on-expiry." + .onExpiry) else cell("onExpiry"; .onExpiry) end),
                cell("routeName"; .name)
            ] ] }
 {{- end }}

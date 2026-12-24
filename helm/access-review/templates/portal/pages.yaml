@@ -78,6 +78,22 @@ spec:
                  + (if (.deadline // "") != "" then " Deadline " + .deadline + ", then undecided grants were " + (if .onExpiry == "Revoke" then "revoked." else "kept." end) else "" end))
            else (.phase + ": " + (.decided | tostring) + " of " + (.total | tostring) + " grants decided, " + (.revoked | tostring) + " revoked."
                  + (if (.deadline // "") != "" then " Deadline " + .deadline + ", then undecided grants are " + (if .onExpiry == "Revoke" then "revoked." else "kept." end) else "" end)) end }
+    - forPath: titleKey
+      expression: '${ if (.found // false) then "" else "app.access-reviews.detail-header.title-not-found" end }'
+    - forPath: subtitleKey
+      expression: >-
+        ${ if (.found // false) | not then "app.access-reviews.detail-header.subtitle-not-found"
+           elif (.snapshotMissing // false) then "app.access-reviews.detail-header.subtitle-snapshot-missing"
+           elif (.closed // false) and ((.reportSummary // "") != "") then "app.access-reviews.detail-header.subtitle-closed"
+           else "app.access-reviews.detail-header.subtitle-progress" end }
+    - forPath: subtitleParams
+      expression: >-
+        ${ (.reportCounts // {}) as $c
+           | { phase: (.phase // ""), decided: (.decided // 0), total: (.total // 0), revoked: (.revoked // 0),
+               kept: ($c.kept // 0), reportRevoked: ($c.revoked // 0), expiredKept: ($c.expiredKept // 0), expiredRevoked: ($c.expiredRevoked // 0), manual: ($c.manual // 0),
+               reportTotal: ($c.total // 0),
+               hasDeadline: (if (.deadline // "") != "" then "true" else "false" end), deadline: (.deadline // ""),
+               onExpiry: (.onExpiry // "Keep") } }
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
