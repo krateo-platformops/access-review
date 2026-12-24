@@ -29,8 +29,8 @@ Open ──snapshot──▶ InReview ──all decided / deadline──▶ Clos
    hold the campaign. One failing revocation never stops the others.
 3. **Closed** — once every grant is decided, or the `spec.deadline` expires
    (undecided grants handled per `spec.onExpiry`: `Keep`, default, or
-   `Revoke`), the controller emits an **audit-grade evidence report**: an
-   immutable, sha256-checksummed ConfigMap (`<campaign>-evidence`, key
+   `Revoke`), the controller writes a **report** of the campaign: a
+   sha256-checksummed ConfigMap (`<campaign>-evidence`, key
    `evidence.json`) listing every grant with its decision, reviewer,
    timestamp and final outcome (`Kept`, `Revoked`, `ExpiredKept`,
    `ExpiredRevoked`, or `ManualActionRequired` with the reason). Snapshot
@@ -217,9 +217,9 @@ decided. The controller reads decisions with an uncached list, because a revocat
 Reviewers must be able to create decisions, which this chart grants only to `rbac.admin.groups`: a reviewer
 named in a campaign who is not in those groups cannot decide from the portal.
 
-## Audit trail
+## Audit records
 
-Every write the controller makes is one OTLP audit record, on
+The controller sends one OTLP audit record for each write it makes, using
 [`krateo-platformops/audit`](https://github.com/krateo-platformops/audit)
 v0.30.0, schema v1, writer class `controller`. Records go out by default: the chart's `otel.auditLogs`
 (default `true`) sets `OTEL_AUDIT_LOGS_ENABLED`, and `otel.endpoint` (default empty, which is

@@ -4,8 +4,8 @@ description: |
   Krateo access-review campaigns: AccessReviewCampaign CRD + controller.
   The controller snapshots the grants-in-scope (RoleBinding/ClusterRoleBinding
   subjects, including group memberships), collects reviewer decisions,
-  applies revocations (revoke = delete the RoleBinding grant) and emits an
-  audit-grade evidence report.
+  applies revocations (revoke = delete the RoleBinding grant) and writes a
+  report of the outcome of each grant.
 type: application
 # Both stamped from the release tag (release-tag.yaml): never hand-maintained. The installer's
 # pin gate resolves appVersion to a git tag, so a fixed value would pin every release to it.

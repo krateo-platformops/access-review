@@ -299,8 +299,8 @@ type AccessReviewCampaignStatus struct {
 // ClusterRoleBinding subjects, including group memberships), reviewers
 // record Approve/Revoke decisions through the portal, the controller
 // applies revocations (revoke = delete the RoleBinding grant) and, once
-// every grant is decided or the deadline expires, emits an audit-grade
-// evidence report.
+// every grant is decided or the deadline expires, writes a report of the
+// outcomes.
 // +kubebuilder:printcolumn:name="PHASE",type="string",JSONPath=".status.phase"
 // +kubebuilder:printcolumn:name="GRANTS",type="integer",JSONPath=".status.totalGrants"
 // +kubebuilder:printcolumn:name="DECIDED",type="integer",JSONPath=".status.decided"

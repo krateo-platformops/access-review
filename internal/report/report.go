@@ -122,7 +122,7 @@ type EvidenceSummary struct {
 	ManualActionRequired int `json:"manualActionRequired"`
 }
 
-// An Evidence is the audit-grade report emitted when a campaign closes.
+// An Evidence is the report written when a campaign closes.
 type Evidence struct {
 	// Campaign: name of the AccessReviewCampaign.
 	Campaign string `json:"campaign"`
