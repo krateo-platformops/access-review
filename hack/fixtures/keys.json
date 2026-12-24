@@ -2,6 +2,24 @@
   "Alert/access-review-blocked-alert": {
     "titleKey": "app.access-reviews.blocked-alert.title"
   },
+  "Alert/access-review-manual-alert": {
+    "expr:descriptionKey": [
+      "app.access-reviews.manual-alert.description"
+    ],
+    "expr:titleKey": [
+      "app.access-reviews.manual-alert.title"
+    ]
+  },
+  "Alert/access-review-report-alert": {
+    "expr:descriptionKey": [
+      "app.access-reviews.report-alert.description-mismatch",
+      "app.access-reviews.report-alert.description-unreadable"
+    ],
+    "expr:titleKey": [
+      "app.access-reviews.report-alert.title-mismatch",
+      "app.access-reviews.report-alert.title-unreadable"
+    ]
+  },
   "Collapse/access-review-report-collapse": {
     "items[0].extraKey": "app.access-reviews.report.collapse-extra",
     "items[0].labelKey": "app.access-reviews.report.collapse-label"
@@ -29,6 +47,23 @@
     "schema.properties.title.descriptionKey": "app.access-reviews.start-form.title.description",
     "schema.properties.title.titleKey": "app.access-reviews.start-form.title.label"
   },
+  "Markdown/access-review-report-info": {
+    "expr:markdownKey": [
+      "app.access-reviews.report.info-fenced",
+      "app.access-reviews.report.info-short"
+    ]
+  },
+  "PageHeader/access-review-detail-header": {
+    "expr:subtitleKey": [
+      "app.access-reviews.detail-header.subtitle-closed",
+      "app.access-reviews.detail-header.subtitle-not-found",
+      "app.access-reviews.detail-header.subtitle-progress",
+      "app.access-reviews.detail-header.subtitle-snapshot-missing"
+    ],
+    "expr:titleKey": [
+      "app.access-reviews.detail-header.title-not-found"
+    ]
+  },
   "PageHeader/access-reviews-page-header": {
     "subtitleKey": "app.access-reviews.header.subtitle",
     "titleKey": "app.access-reviews.header.title"
@@ -40,12 +75,19 @@
     "columns[3].titleKey": "app.access-reviews.grants-table.column-reviewer",
     "columns[4].titleKey": "app.access-reviews.grants-table.column-decision",
     "columns[5].titleKey": "app.access-reviews.grants-table.column-decided-by",
-    "columns[6].titleKey": "app.access-reviews.grants-table.column-decided-at"
+    "columns[6].titleKey": "app.access-reviews.grants-table.column-decided-at",
+    "expr:dataSource": [
+      "app.access-reviews.decision."
+    ]
   },
   "Table/access-review-grants-pending": {
+    "actions.rest[0].confirmation.messageKey": "app.access-reviews.grants-table.approve-confirm.message-named",
     "actions.rest[0].confirmation.okLabelKey": "app.access-reviews.grants-table.approve-confirm.ok",
+    "actions.rest[0].confirmation.titleKey": "app.access-reviews.grants-table.approve-confirm.title-named",
     "actions.rest[0].successMessageKey": "app.access-reviews.grants-table.approve-success",
+    "actions.rest[1].confirmation.messageKey": "app.access-reviews.grants-table.revoke-confirm.message-named",
     "actions.rest[1].confirmation.okLabelKey": "app.access-reviews.grants-table.revoke-confirm.ok",
+    "actions.rest[1].confirmation.titleKey": "app.access-reviews.grants-table.revoke-confirm.title-named",
     "actions.rest[1].successMessageKey": "app.access-reviews.grants-table.revoke-success",
     "columns[0].titleKey": "app.access-reviews.grants-table.column-who",
     "columns[1].titleKey": "app.access-reviews.grants-table.column-role",
@@ -67,7 +109,10 @@
     "columns[5].titleKey": "app.access-reviews.grants-table.column-decided-by",
     "columns[6].titleKey": "app.access-reviews.grants-table.column-decided-at",
     "columns[7].titleKey": "app.access-reviews.outcomes-table.column-comment",
-    "columns[8].titleKey": "app.access-reviews.outcomes-table.column-reason"
+    "columns[8].titleKey": "app.access-reviews.outcomes-table.column-reason",
+    "expr:dataSource": [
+      "app.access-reviews.outcomes-table.outcome."
+    ]
   },
   "Table/access-reviews-campaigns": {
     "columns[0].titleKey": "app.access-reviews.campaigns-table.column-campaign",
@@ -76,6 +121,15 @@
     "columns[3].titleKey": "app.access-reviews.campaigns-table.column-decided",
     "columns[4].titleKey": "app.access-reviews.campaigns-table.column-revoked",
     "columns[5].titleKey": "app.access-reviews.campaigns-table.column-deadline",
-    "columns[6].titleKey": "app.access-reviews.campaigns-table.column-on-expiry"
+    "columns[6].titleKey": "app.access-reviews.campaigns-table.column-on-expiry",
+    "expr:dataSource": [
+      "app.access-reviews.campaigns-table.progress",
+      "app.access-reviews.campaigns-table.scope-all",
+      "app.access-reviews.campaigns-table.scope-all-cluster",
+      "app.access-reviews.campaigns-table.scope-namespaces-cluster",
+      "app.access-reviews.campaigns-table.state-blocked",
+      "app.access-reviews.on-expiry.",
+      "app.access-reviews.phase."
+    ]
   }
 }
