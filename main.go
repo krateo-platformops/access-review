@@ -154,9 +154,9 @@ func main() {
 	// controller's ServiceAccount (downward API) as its actor.
 	var auditEmitter *audit.Emitter
 	if lp != nil {
-		actor := auditing.Actor()
+		actor := audit.ControllerActor()
 		if actor == "" {
-			log.Info("Audit actor unknown: " + auditing.EnvNamespace + " or " + auditing.EnvServiceAccount +
+			log.Info("Audit actor unknown: " + audit.EnvPodNamespace + " or " + audit.EnvPodServiceAccount +
 				" is unset, so every audit record is marked krateo.audit.incomplete=actor")
 		}
 		auditEmitter = auditing.NewProviderEmitter(lp, actor, mp)

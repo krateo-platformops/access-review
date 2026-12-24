@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/krateo-platformops/audit"
 	"github.com/prometheus/client_golang/prometheus"
@@ -34,25 +33,6 @@ const Scope = "github.com/krateo-platformops/access-review/audit"
 // Scope: the one place the scope is chosen.
 func NewProviderEmitter(lp log.LoggerProvider, actor string, mp metric.MeterProvider) *audit.Emitter {
 	return NewEmitter(lp.Logger(Scope), actor, mp)
-}
-
-// The downward-API variables the chart sets, from which the controller names
-// itself as the actor of every record.
-const (
-	EnvNamespace      = "POD_NAMESPACE"
-	EnvServiceAccount = "POD_SERVICE_ACCOUNT"
-)
-
-// Actor returns the controller's principal, system:serviceaccount:<ns>:<name>,
-// read from the downward API. It returns "" when either part is missing (a
-// local run): the Emitter then has no actor and every record is marked
-// krateo.audit.incomplete=actor, rather than naming a principal it is not.
-func Actor() string {
-	ns, sa := os.Getenv(EnvNamespace), os.Getenv(EnvServiceAccount)
-	if ns == "" || sa == "" {
-		return ""
-	}
-	return "system:serviceaccount:" + ns + ":" + sa
 }
 
 // NewEmitter builds the controller's Emitter: writer class controller, the

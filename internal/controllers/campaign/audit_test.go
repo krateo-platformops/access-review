@@ -605,10 +605,10 @@ func TestAuditRevocationAlreadyAppliedCounts(t *testing.T) {
 // With the downward API unset (a local run), the Emitter names no actor and
 // every record is marked incomplete=actor, never attributed to a guess.
 func TestAuditWithoutActorIsMarkedIncomplete(t *testing.T) {
-	t.Setenv(auditing.EnvNamespace, "")
+	t.Setenv(audit.EnvPodNamespace, "")
 	rec := audittest.NewRecorder(t)
 	f := newAuditFixture(t, nil, nil)
-	f.e.audit = auditing.NewEmitter(rec.Logger(auditing.Scope), auditing.Actor(), nil)
+	f.e.audit = auditing.NewEmitter(rec.Logger(auditing.Scope), audit.ControllerActor(), nil)
 	if err := f.e.Update(context.Background(), auditCampaign()); err != nil {
 		t.Fatal(err)
 	}
@@ -625,13 +625,13 @@ func TestAuditWithoutActorIsMarkedIncomplete(t *testing.T) {
 }
 
 func TestActorFromTheDownwardAPI(t *testing.T) {
-	t.Setenv(auditing.EnvNamespace, "krateo-system")
-	t.Setenv(auditing.EnvServiceAccount, "access-review")
-	if got := auditing.Actor(); got != testActor {
+	t.Setenv(audit.EnvPodNamespace, "krateo-system")
+	t.Setenv(audit.EnvPodServiceAccount, "access-review")
+	if got := audit.ControllerActor(); got != testActor {
 		t.Fatalf("Actor() = %q, want %q", got, testActor)
 	}
-	t.Setenv(auditing.EnvServiceAccount, "")
-	if got := auditing.Actor(); got != "" {
+	t.Setenv(audit.EnvPodServiceAccount, "")
+	if got := audit.ControllerActor(); got != "" {
 		t.Fatalf("Actor() = %q with no ServiceAccount, want empty", got)
 	}
 }
