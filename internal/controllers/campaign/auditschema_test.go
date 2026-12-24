@@ -87,8 +87,8 @@ func TestRecordsPassAuditschema(t *testing.T) {
 		want  int // records
 		run   func(t *testing.T, f *auditFixture)
 	}{
-		// snapshot; 3 deletes + 1 update + 1 denied + evidence; 2 kept.
-		{"close then remove", failing(none), 1 + 6 + 2, func(t *testing.T, f *auditFixture) {
+		// snapshot; 3 deletes + 1 update + 1 denied + evidence + 7 decisions (one per grant); 2 kept.
+		{"close then remove", failing(none), 1 + 6 + 7 + 2, func(t *testing.T, f *auditFixture) {
 			cr := auditCampaign()
 			if err := f.e.Update(ctx, cr); err != nil {
 				t.Fatal(err)
@@ -114,8 +114,8 @@ func TestRecordsPassAuditschema(t *testing.T) {
 				f.revokeAll(t, cr)
 				_ = f.e.Update(ctx, cr)
 			}},
-		// snapshot; 3 deletes + 1 failed update + 1 denied + evidence.
-		{"update refused", failing(func(o client.Object) bool { return o.GetName() == "shared" }), 1 + 6,
+		// snapshot; 3 deletes + 1 failed update + 1 denied + evidence + 7 decisions.
+		{"update refused", failing(func(o client.Object) bool { return o.GetName() == "shared" }), 1 + 6 + 7,
 			func(t *testing.T, f *auditFixture) {
 				cr := auditCampaign()
 				_ = f.e.Update(ctx, cr)

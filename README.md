@@ -221,7 +221,7 @@ named in a campaign who is not in those groups cannot decide from the portal.
 
 Every write the controller makes is one OTLP audit record, on
 [`krateo-platformops/audit`](https://github.com/krateo-platformops/audit)
-v0.6.0, schema v1, writer class `controller`. Records go out by default: the chart's `otel.auditLogs`
+v0.30.0, schema v1, writer class `controller`. Records go out by default: the chart's `otel.auditLogs`
 (default `true`) sets `OTEL_AUDIT_LOGS_ENABLED`, and `otel.endpoint` (default empty, which is
 `http://$(HOST_IP):4318`, the OpenTelemetry agent on the pod's own node) sets the OTLP endpoint. Traces are a
 separate switch, `otel.tracing` (default `false`). An installation that already sets any of these names in
@@ -236,6 +236,16 @@ minute; a batch it then gives up on is lost. Each lost record is counted in
 once every ten minutes that records were lost, with the reason and the number since the last notice (never the
 endpoint, headers or a record). Failed traces get their own sentence. The collector routes the records to
 `krateo_audit`.
+
+The decision of a review is recorded with the library's own fields, one `campaign.decide` record per decided grant, written
+once, when the evidence report closes the campaign: `krateo.audit.review.decision` (`keep` or `revoke`),
+`krateo.audit.review.decided_by`, the binding as the object, the one subject of the grant
+(`krateo.audit.review.subject_kind`, `subject_name`, and `subject_namespace` for a ServiceAccount) and, for a User only, the
+person as `krateo.audit.affected_user.name`. `decided_by` is `person` for an AccessReviewDecision (attested at admission: the
+person is the actor, class human, and the decision object is the cause), `person_unattested` for a decision written into
+`spec.decisions` (the controller is the actor, the campaign the cause, and the name written there is recorded nowhere), and
+`deadline` for a grant nobody decided at the end (`onExpiry`, revoke or keep: the controller is the actor, the campaign the
+cause). A reviewer's comment is free text and stays in the evidence report; it is not in the record.
 
 | `krateo.action` | write | verb | outcomes | body (closed set) |
 |---|---|---|---|---|

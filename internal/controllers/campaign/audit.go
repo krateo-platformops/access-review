@@ -265,3 +265,91 @@ func affectedUser(g report.GrantRecord) string {
 	}
 	return ""
 }
+
+// rememberBinding keeps the binding a grant was removed from, for the decision record the close writes.
+func (e *external) rememberBinding(grantID string, b bindingRef) {
+	if e.actedBindings == nil {
+		e.actedBindings = map[string]bindingRef{}
+	}
+	e.actedBindings[grantID] = b
+}
+
+// bindingOf is the binding a decision record names as its object: the one a revocation removed the grant from, else the
+// binding as it stands now. A binding that is gone and was not removed by this controller has no uid to name; the record
+// then carries its kind, namespace and name only.
+func (e *external) bindingOf(ctx context.Context, g report.GrantRecord) bindingRef {
+	if b, ok := e.actedBindings[g.ID]; ok {
+		return b
+	}
+	ref := bindingRef{kind: g.BindingKind, namespace: g.Namespace, name: g.Name}
+	if _, obj, err := e.getBindingSubjects(ctx, g); err == nil && obj != nil {
+		ref.uid = string(obj.GetUID())
+		ref.resourceVersion = obj.GetResourceVersion()
+	}
+	return ref
+}
+
+// decidedBy says who decided a grant, from the closed set of the audit schema (krateo.audit.review.decided_by):
+//
+//   - person: an AccessReviewDecision object, attested at admission (the reviewer is the authenticated requester);
+//     the actor of the record is that person and the cause is that object.
+//   - person_unattested: the decision was written into spec.decisions of the campaign; the actor is the controller
+//     and the cause is the campaign. The name written there is the client's word and goes nowhere in the record.
+//   - deadline: nobody decided and the deadline did (onExpiry), the actor is the controller, the cause the campaign.
+func (e *external) decidedBy(g report.EvidenceGrant) (by, person string) {
+	if _, ok := e.decisionCauses[g.ID]; ok && g.ReviewedBy != "" && g.ReviewedBy != campaignv1alpha1.SystemReviewer {
+		return "person", g.ReviewedBy
+	}
+	if g.Decision == "" || g.ReviewedBy == campaignv1alpha1.SystemReviewer {
+		return "deadline", ""
+	}
+	return "person_unattested", ""
+}
+
+// emitDecisions writes one campaign.decide record per grant of the report, the decision in effect when the campaign
+// closed: keep or revoke, by whom, about which subject of which binding. A grant nobody decided at a deadline with
+// onExpiry=Keep is recorded as a decision of the deadline to keep it.
+func (e *external) emitDecisions(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, ev *report.Evidence) {
+	for _, g := range ev.Grants {
+		decision := "keep"
+		if g.Decision == campaignv1alpha1.DecisionRevoke {
+			decision = "revoke"
+		}
+		by, person := e.decidedBy(g)
+		cause := causeOf(cr)
+		if by == "person" {
+			cause = e.decisionCauses[g.ID]
+		}
+		b := e.bindingOf(ctx, g.GrantRecord)
+		event := audit.Event{
+			Action:          audit.ActionCampaignDecide,
+			Verb:            verbUpdate, // the schema requires a verb; the library's own tests use update (a decision sends no request)
+			Outcome:         audit.OutcomeSuccess,
+			ReviewDecision:  decision,
+			ReviewDecidedBy: by,
+			Cause:           cause,
+
+			ReviewSubjectKind:      g.SubjectKind,
+			ReviewSubjectName:      g.SubjectName,
+			ReviewSubjectNamespace: g.SubjectNamespace,
+
+			Namespace:             b.namespace,
+			Group:                 rbacGroup,
+			Version:               rbacVersion,
+			Resource:              bindingResource(b.kind),
+			Kind:                  b.kind,
+			ObjectName:            b.name,
+			ObjectUID:             b.uid,
+			ObjectResourceVersion: b.resourceVersion,
+			Preview:               e.preview(ctx, b.namespace),
+		}
+		if g.SubjectKind == rbacv1.UserKind {
+			event.AffectedUser = g.SubjectName
+		}
+		if by == "person" {
+			event.UserName = person
+			event.ActorClass = audit.ClassHuman
+		}
+		e.audit.Emit(ctx, event)
+	}
+}

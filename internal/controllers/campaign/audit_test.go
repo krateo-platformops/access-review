@@ -591,7 +591,7 @@ func TestAuditRevocationAlreadyAppliedCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range f.rec.Records() {
-		if attrMap(r)[audit.KeyObjectName] == "solo" {
+		if a := attrMap(r); a[audit.KeyObjectName] == "solo" && a[audit.KeyAction] != audit.ActionCampaignDecide {
 			t.Fatal("a revocation already in effect was recorded")
 		}
 	}
