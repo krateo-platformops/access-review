@@ -611,7 +611,7 @@ func (e *external) takeSnapshot(ctx context.Context, cr *campaignv1alpha1.Access
 	e.rec.Event(cr, plumbingevent.Normal(reasonSnapshotTaken, actionSnapshotGrants,
 		fmt.Sprintf("snapshotted %d grant(s) in scope into ConfigMap %s/%s", len(grants), cm.Namespace, cm.Name)))
 
-	// System of record: trace-correlated OTLP audit event for the snapshot
+	// Trace-correlated OTLP audit event for the snapshot
 	// transition, emitted alongside the K8s Event and the immutable
 	// snapshot ConfigMap.
 	e.emitConfigMap(ctx, cr, cm, auditActionSnapshot, verbCreate, audit.OutcomeSuccess, 0, bodySnapshotRecorded, sum)
@@ -768,8 +768,8 @@ func bindingResource(bindingKind string) string {
 	return "rolebindings"
 }
 
-// emitEvidence builds the audit-grade evidence report and persists it as
-// an immutable, checksummed ConfigMap; its creation closes the campaign.
+// emitEvidence builds the report and persists it as
+// a checksummed ConfigMap; its creation closes the campaign.
 func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, plan *revocationPlan) error {
 	existing, err := e.getEvidence(ctx, cr)
 	if err != nil {
@@ -849,7 +849,7 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 		}
 	}
 
-	// System of record: trace-correlated OTLP audit event for the evidence
+	// Trace-correlated OTLP audit event for the evidence
 	// report, which closes the campaign. The checksummed evidence
 	// ConfigMap is kept as-is; the audit stream is emitted alongside it.
 	e.emitConfigMap(ctx, cr, cm, auditActionEvidence, verbCreate, audit.OutcomeSuccess, 0, bodyEvidenceRecorded, sum)

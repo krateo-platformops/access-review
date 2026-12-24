@@ -27,11 +27,11 @@ applied (fake client with interceptors):
 - the rebindable-role lists refuse a wildcard or an empty name.
 
 ## 2. Unit — evidence core
-`internal/report/report_test.go` covers the audit-grade report primitives:
+`internal/report/report_test.go` covers the report primitives:
 `GrantID` is stable and collision-free across every identity field (including
 field boundaries), snapshot/evidence serialization is deterministic and
 order-independent, and `Evidence.Marshal` returns a sha256 that is exactly
-`sha256(payload)` — the tamper-evidence contract a reader recomputes.
+`sha256(payload)`, the value a reader recomputes.
 
 ## 2b. Chart — what `helm template` renders
 `internal/chartrender/chart_test.go` renders the chart with helm (stamped like
@@ -62,7 +62,7 @@ does not enforce:
 - real RBAC list with namespace + **label-selector** scoping;
 - a real binding **Update** that drops one subject while keeping the rest;
 - a real binding **Delete** when the last subject of a grant is revoked;
-- the **immutable** snapshot and evidence ConfigMaps surviving read-back, with
+- the snapshot and evidence ConfigMaps surviving read-back, with
   the evidence sha256 recomputed from the stored payload and matched against the
   checksum annotation and `status.evidenceSHA256`;
 - re-running the reconcile after close is a no-op (no write to the immutable
@@ -120,7 +120,7 @@ real RBAC authorizer:
 - a label-scoped campaign snapshots exactly the labelled grants, applies
   reviewer decisions (revoke the only subject → binding deleted; revoke one
   subject of a multi-subject binding on a listed role → binding updated) and
-  closes with an immutable evidence ConfigMap whose recomputed sha256 matches
+  closes with an evidence ConfigMap whose recomputed sha256 matches
   the annotation and `status.evidenceSHA256`;
 - an independent campaign over single-subject grants exercises the delete path
   on its own;
