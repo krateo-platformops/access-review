@@ -3,7 +3,7 @@
 # one portal version or another. helm's `lookup` returns nothing in an offline render, so the only way to see the
 # chart look the CRD up is to render with `helm template --dry-run=server`, which asks the cluster (`--validate` alone does not enable lookup).
 #
-#   frontend-crds 1.8.193 (Markdown has no `plain`)  -> the fenced form, no Download
+#   frontend-crds 1.8.199 (Markdown has no `plain`)  -> the fenced form, no Download
 #   frontend-crds 1.8.232 (Markdown has `plain`)     -> the plain form, with Copy and Download
 #   no cluster (offline render)                      -> the fenced form (hack/test-portal.py without a cluster)
 #
@@ -72,10 +72,10 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
     || { fail "hack/test-portal.py on the $want render"; grep -v '^PASS' "$S/portal-$v.log" | head -30; }
 }
 
-round 1.8.193 fenced
+round 1.8.199 fenced
 round 1.8.232 plain
 # Going back: a portal rolled back to the older CRDs must give the fenced form again on the next render.
-round 1.8.193 fenced
+round 1.8.199 fenced
 
 if [ "$FAILS" -gt 0 ]; then echo "$FAILS failed"; exit 1; fi
 echo "ok"

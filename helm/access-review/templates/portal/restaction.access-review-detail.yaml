@@ -84,6 +84,8 @@ spec:
           binding: ((.bindingKind | s) + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s)),
           role: ((.roleRef.kind | s) + " " + (.roleRef.name | s)),
           scope: (if (.namespace // "") != "" then "in namespace " + .namespace else "cluster-wide" end),
+          where: (if (.namespace // "") != "" then "namespace" else "cluster" end),
+          namespace: ((.namespace // "") | s),
           reviewer: (.reviewer | s),
           decision: (($dec.decision | s) | if . == "" then "Pending" else . end),
           reviewedBy: ($dec.reviewedBy | s),
@@ -147,6 +149,10 @@ spec:
         reportPayload: ($payload // ""),
         reportRef: ($c.status.evidenceRef // {}),
         reportClosedAt: ($evObj.closedAt | s),
+        reportCounts: (if ($evObj | type) != "object" then {} else
+          ($evObj.summary // {}) as $m
+          | { total: ($m.totalGrants | n), kept: ($m.kept | n), revoked: ($m.revoked | n), expiredKept: ($m.expiredKept | n),
+              expiredRevoked: ($m.expiredRevoked | n), manual: ($m.manualActionRequired | n) } end),
         reportSummary: (if ($evObj | type) != "object" then "" else
           ($evObj.summary // {}) as $m
           | ((($m.totalGrants | n) | tostring) + " grants: " + (($m.kept | n) | tostring) + " kept, " + (($m.revoked | n) | tostring) + " revoked, "

@@ -62,13 +62,17 @@ spec:
     - forPath: dataSource
       expression: >
         ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def kcell(k; v; key): cell(k; v) + { stringValueKey: key };
+           def known($set): . as $x | any($set[]; . == $x);
            def dash: if . == "" then "—" else . end;
            [ (.reportRows // [])[] | [
                cell("subject"; .subject),
                cell("role"; .role),
                cell("binding"; .binding),
                cell("reviewer"; (.reviewer | dash)),
-               cell("outcome"; .outcome),
+               (if (.outcomeCode | known(["Kept", "Revoked", "ExpiredKept", "ExpiredRevoked", "ManualActionRequired"])) then kcell("outcome"; .outcome; "app.access-reviews.outcomes-table.outcome." + .outcomeCode)
+                elif .outcomeCode == "" then kcell("outcome"; .outcome; "app.access-reviews.outcomes-table.outcome.Unknown")
+                else cell("outcome"; .outcome) end),
                cell("reviewedBy"; (.reviewedBy | dash)),
                cell("reviewedAt"; (.reviewedAt | dash)),
                cell("comment"; (.comment | dash)),

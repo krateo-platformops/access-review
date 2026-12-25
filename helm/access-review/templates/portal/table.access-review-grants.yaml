@@ -93,17 +93,36 @@ spec:
               value: '${ { campaign: .json.campaignName, grantID: .json.grantId, decision: "{{ if eq $verb "approve" }}Approve{{ else }}Revoke{{ end }}", reviewedBy: .json.me } }'
           confirmation:
 {{- if eq $verb "approve" }}
-            {{- /* The words name WHOSE and WHICH right is meant (${subject}, ${role}, ${scope} are cells of the row), so no titleKey/messageKey here: the catalog text cannot hold a row's values. */}}
-            title: Approve ${subject}'s access?
+            {{- /* The words name WHOSE and WHICH right is meant: the catalog messages take the row's cells as parameters (${subject}, ${role}, ${where}, ${namespace}, ${binding}), filled in when the button is clicked. The literals are the English fallback, with the same cells in plain words. */}}
+            title: Approve ${subject}’s access?
+            titleKey: app.access-reviews.grants-table.approve-confirm.title-named
+            titleParams:
+              subject: '${subject}'
             message: Approving records that ${subject} still needs the role ${role} ${scope} (granted by ${binding}). Nothing changes in the cluster. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
+            messageKey: app.access-reviews.grants-table.approve-confirm.message-named
+            messageParams:
+              binding: '${binding}'
+              namespace: '${namespace}'
+              role: '${role}'
+              subject: '${subject}'
+              where: '${where}'
             okLabel: Approve
             okLabelKey: app.access-reviews.grants-table.approve-confirm.ok
           successMessage: Grant approved
           successMessageKey: app.access-reviews.grants-table.approve-success
 {{- else }}
-            {{- /* Same as the Keep dialog: the row's own values, no catalog keys. */}}
-            title: Revoke ${subject}'s access?
+            title: Revoke ${subject}’s access?
+            titleKey: app.access-reviews.grants-table.revoke-confirm.title-named
+            titleParams:
+              subject: '${subject}'
             message: ${subject} loses the role ${role} ${scope}. Krateo removes them from the role binding ${binding} within a few minutes, and deletes the binding if they were its last subject. Your name is recorded as the reviewer, and the decision cannot be changed afterwards.
+            messageKey: app.access-reviews.grants-table.revoke-confirm.message-named
+            messageParams:
+              binding: '${binding}'
+              namespace: '${namespace}'
+              role: '${role}'
+              subject: '${subject}'
+              where: '${where}'
             okLabel: Revoke
             okLabelKey: app.access-reviews.grants-table.revoke-confirm.ok
           successMessage: Revoke recorded. It is applied within a few minutes.
@@ -118,6 +137,7 @@ spec:
     - forPath: dataSource
       expression: >
         ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def kcell(k; v; key): cell(k; v) + { stringValueKey: key };
            def dash: if . == "" then "—" else . end;
            [ ({{ if eq $kind "pending" }}.pending{{ else }}.decidedRows{{ end }} // [])[] | [
                cell("subject"; .subject),
@@ -125,11 +145,13 @@ spec:
                cell("binding"; .binding),
                cell("reviewer"; (.reviewer | dash))
 {{- if eq $kind "decided" }},
-               cell("decision"; .decision),
+               (if (.decision == "Approve" or .decision == "Revoke") then kcell("decision"; .decision; "app.access-reviews.decision." + .decision) else cell("decision"; .decision) end),
                cell("reviewedBy"; (.reviewedBy | dash)),
                (cell("reviewedAt"; (.reviewedAt | dash)) + (if .reviewedAt != "" then { format: "ago" } else {} end))
 {{- else }},
                cell("scope"; .scope),
+               cell("where"; .where),
+               cell("namespace"; .namespace),
                cell("canDecide"; .canDecide),
                cell("grantId"; .grantId),
                cell("me"; .me),

@@ -7,17 +7,22 @@ when it is lost: a widget that drops its `fooKey` still renders, in English, for
 field of every rendered widget is pinned in hack/fixtures/keys.json, both ways.
 
   1. every `<field>Key` names a key `app.access-reviews.<component>.<purpose>` (lowercase, kebab inside a
-     segment) or the shared `app.common.action.cancel`, and the literal `<field>` is still beside it;
+     segment; the last segment of a key that names a value the controller writes, such as a phase, is that
+     value as written, with its capitals) or the shared `app.common.action.cancel`, and the literal `<field>`
+     is still beside it, except where the text names the row it belongs to (`${subject}`, filled in when the
+     button is clicked; hack/test-portal.py checks those);
   2. a keyed field is never a forPath of its widget (the key would REPLACE the computed text);
-  3. the keys used in the templates (widgets, and the jq objects of the Descriptions items) are exactly the
-     keys of hack/fixtures/i18n-en.json (the English catalog source), both directions;
+  3. the keys used in the templates (widgets, the jq expressions that choose a key, and the keys a jq
+     expression builds from a prefix, listed in DYNAMIC below) are exactly the keys of
+     hack/fixtures/i18n-en.json (the English catalog source) and of helm/access-review/tests/translation-keys.txt,
+     both directions. A prefix the test does not know fails it: a new value gets its key listed here;
   4. the literal beside each key is the English of that key;
   5. the page header carries titleKey only while portal.nav.label is the chart's default (a customised label
      is never shadowed by the catalog text).
 And optionally, with FRONTEND_I18N=<dir holding en.json and it.json>: every key exists in both catalogs.
 
   hack/test-keys.py         check against the fixtures
-  hack/test-keys.py --write    regenerate hack/fixtures/keys.json (review the diff)
+  hack/test-keys.py --write    regenerate hack/fixtures/keys.json and the translation-keys.txt (review the diff)
 Requires: helm, python3 + PyYAML.
 """
 import json
@@ -33,7 +38,15 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHART = os.path.join(ROOT, "helm", "access-review")
 FIXT = os.path.join(ROOT, "hack", "fixtures")
-SCHEME = re.compile(r"^app\.access-reviews\.[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*){0,2}$")
+SCHEME = re.compile(r"^app\.access-reviews\.(?:[a-z0-9]+(?:-[a-z0-9]+)*\.){1,3}[A-Za-z0-9]+(?:-[a-z0-9]+)*$")
+# Keys a jq expression builds as prefix + a value the controller or the form writes. The values are the whole set.
+DYNAMIC = {
+    "app.access-reviews.phase.": ["Open", "InReview", "Closed"],
+    "app.access-reviews.on-expiry.": ["Keep", "Revoke"],
+    "app.access-reviews.decision.": ["Approve", "Revoke"],
+    "app.access-reviews.outcomes-table.outcome.": ["Kept", "Revoked", "ExpiredKept", "ExpiredRevoked", "ManualActionRequired", "Unknown"],
+}
+TXT = os.path.join(CHART, "tests", "translation-keys.txt")
 COMMON = set()
 KEY_IN_TEXT = re.compile(r"app\.(?:access-reviews|common)\.[a-z0-9.-]+")
 DEFAULT_TITLE = "Access reviews"
@@ -85,7 +98,7 @@ def keyed(node, path=""):
 text = render()
 docs = [d for d in yaml.safe_load_all(text) if d]
 en = json.load(open(os.path.join(FIXT, "i18n-en.json")))
-found, problems, used, wrong_literal = {}, [], set(), []
+found, problems, used, wrong_literal, row_texts = {}, [], set(), [], []
 for d in docs:
     if not d["apiVersion"].startswith("widgets.templates.krateo.io/"):
         continue
@@ -99,6 +112,8 @@ for d in docs:
             problems.append(f"{name}: {p} -> {key} does not follow the scheme")
         if lit is None:
             problems.append(f"{name}: {p} has no literal beside it")
+        elif "${" in lit:
+            row_texts.append((name, p, key, lit))
         elif key in en and en[key] != lit:
             wrong_literal.append(f"{name}: {p} literal {lit!r} != catalog {en[key]!r}")
         if p[:-3] in forpaths:
@@ -106,12 +121,23 @@ for d in docs:
     # keys written inside a jq expression (the Descriptions items are rebuilt there)
     for t in spec.get("widgetDataTemplate") or []:
         for k in KEY_IN_TEXT.findall(str(t.get("expression", ""))):
-            used.add(k)
-            if not (SCHEME.match(k) or k in COMMON):
-                problems.append(f"{name}: expression emits {k}, which does not follow the scheme")
+            if k.endswith("."):
+                if k not in DYNAMIC:
+                    problems.append(f"{name}: expression builds a key from {k}, which DYNAMIC does not list")
+                    continue
+                used.update(k + v for v in DYNAMIC[k])
+            else:
+                used.add(k)
+                if not (SCHEME.match(k) or k in COMMON):
+                    problems.append(f"{name}: expression emits {k}, which does not follow the scheme")
             found.setdefault(name, {})["expr:" + t["forPath"]] = sorted(set(KEY_IN_TEXT.findall(str(t["expression"]))))
+    # keys inside the static widgetData that sit in a jq string (a Table's payload) are none; the dynamic ones are the cells' keys above
 
+INFO = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced"}
+if used & INFO:
+    used |= INFO
 if "--write" in sys.argv:
+    open(TXT, "w").write("".join(k + "\n" for k in sorted(k for k in used if k.startswith("app.access-reviews."))))
     json.dump(found, open(os.path.join(FIXT, "keys.json"), "w"), indent=2, sort_keys=True)
     open(os.path.join(FIXT, "keys.json"), "a").write("\n")
     print("wrote keys.json")
@@ -122,9 +148,18 @@ check(not wrong_literal, "the literal beside each key is its English catalog tex
 pinned = json.load(open(os.path.join(FIXT, "keys.json")))
 check(found == pinned, "the keyed widget fields equal the fixture exactly" + ("" if found == pinned else
       f" (differ: {sorted(set(map(str, found.items())) ^ set(map(str, pinned.items())))[:3]})"))
+# The report line has two forms, chosen at render time by the Markdown CRD (offline: fenced); both keys are the chart's.
+INFO = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced"}
+if used & INFO:
+    used |= INFO
 mine = {k for k in used if k.startswith("app.access-reviews.")}
 check(mine == set(en), "the keys used in the templates equal the English catalog source, both ways" +
       f" (unused: {sorted(set(en) - mine)[:3]}, missing: {sorted(mine - set(en))[:3]})")
+listed = set(open(TXT).read().split()) if os.path.exists(TXT) else set()
+check(mine == listed, "the keys used in the templates equal tests/translation-keys.txt, both ways" +
+      f" (not listed: {sorted(mine - listed)[:3]}, listed and unused: {sorted(listed - mine)[:3]})")
+check(len(row_texts) == 4 and all(re.search(r"\$\{(subject|role|binding)\}", lit) for _, _, _, lit in row_texts),
+      f"the four dialog texts that name the row are the only keyed literals with a placeholder ({len(row_texts)})")
 # the closed choice: enum and oneOf const sets equal, default inside, payload expression unchanged
 form = next(d for d in docs if d["kind"] == "Form" and d["metadata"]["name"] == "access-reviews-start")
 prop = form["spec"]["widgetData"]["schema"]["properties"]["onExpiry"]
@@ -134,7 +169,7 @@ check(prop["default"] in prop["enum"] and all(isinstance(o["const"], str) and o.
       "onExpiry: default is a choice, every option has a string const, a title and a titleKey")
 spec_override = next(o for o in form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"] if o["name"] == "spec")["value"]
 check('onExpiry: (.json.onExpiry // "Keep")' in spec_override, "the payload still posts the const (.json.onExpiry // \"Keep\")")
-check(all(k in en for k in en) and all(k == k.lower() for k in en), f"{len(en)} catalog keys, lower-case")
+check(all(SCHEME.match(k) for k in en), f"{len(en)} catalog keys, all in the scheme")
 
 # the page header: titleKey only on the default label
 def header(*sets):

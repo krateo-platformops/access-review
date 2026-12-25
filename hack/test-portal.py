@@ -10,7 +10,7 @@
 4. The portal renders nothing when portal.enabled is false.
 
 Requires: helm, jq, python3 + PyYAML + jsonschema.
-env FRONTEND_CRDS_VERSION  the frontend-crds chart the widgets are validated against (default 1.8.193, the chart's floor before `plain`)
+env FRONTEND_CRDS_VERSION  the frontend-crds chart the widgets are validated against (default 1.8.199, the chart's floor before `plain`)
 env RENDERED_PORTAL        a file holding the chart rendered with portal.enabled=true, instead of rendering offline. hack/e2e-report-form.sh
                            renders against a cluster that has the Markdown CRD of the version under test, which is the only way
                            the chart can see whether `plain` exists (helm `lookup` returns nothing offline).
@@ -21,7 +21,7 @@ import jsonschema, yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHART = os.path.join(ROOT, "helm", "access-review")
-CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION", "1.8.193")
+CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION", "1.8.199")
 EXPECT_FORM = os.environ.get("EXPECT_FORM", "fenced")
 RENDERED = os.environ.get("RENDERED_PORTAL", "")
 GROUP = "widgets.templates.krateo.io"
@@ -172,14 +172,19 @@ check(by["g1"]["canDecide"] == "true" and by["g2"]["canDecide"] == "false", "onl
 check(all(r["me"] == "carol" and r["campaignName"] == "q" for r in d["pending"]) and "existing" not in d["pending"][0], "rows carry the caller and the campaign, and no list of existing decisions to resend")
 check(by["g1"]["scope"] == "in namespace t" and by["g2"]["scope"] == "cluster-wide", "each row says where the right applies: its namespace, or the whole cluster")
 # The confirmation of a final decision names WHOSE and WHICH right is meant, from the row's own cells.
-_cells = {c["valueKey"] for c in docs_by[("Table", "access-review-grants-pending")]["spec"]["widgetData"]["columns"]} | {"scope"}
+check(by["g1"]["where"] == "namespace" and by["g1"]["namespace"] == "t" and by["g2"]["where"] == "cluster" and by["g2"]["namespace"] == "", "each row also says where in two plain cells the catalog message can choose on: where (namespace or cluster) and the namespace")
+_cells = {c["valueKey"] for c in docs_by[("Table", "access-review-grants-pending")]["spec"]["widgetData"]["columns"]} | {"scope", "where", "namespace"}
 for a in docs_by[("Table", "access-review-grants-pending")]["spec"]["widgetData"]["actions"]["rest"]:
     c = a["confirmation"]
     text = c["title"] + " " + c["message"]
-    check(all(t in text for t in ("${subject}", "${role}", "${scope}")) and "titleKey" not in c and "messageKey" not in c,
-          f"the {a['id']} dialog names the person, the role and where, from the row (no catalog text that cannot hold them)")
+    check(all(t in text for t in ("${subject}", "${role}", "${scope}")), f"the {a['id']} dialog's English names the person, the role and where, from the row")
+    check(c["titleKey"] == f"app.access-reviews.grants-table.{a['id']}-confirm.title-named" and c["messageKey"] == f"app.access-reviews.grants-table.{a['id']}-confirm.message-named",
+          f"the {a['id']} dialog has the catalog's keys for the texts that name the row")
+    check(c["titleParams"] == {"subject": "${subject}"} and c["messageParams"] == {k: "${" + k + "}" for k in ("binding", "namespace", "role", "subject", "where")},
+          f"the {a['id']} dialog hands the catalog message the row's cells, to be filled in at the click")
+    check(set(re.findall(r"\$\{(\w+)\}", text)) <= _cells and set(re.findall(r"\$\{(\w+)\}", json.dumps([c["titleParams"], c["messageParams"]]))) <= _cells,
+          f"the {a['id']} dialog uses only cells the row has")
     check(c["title"].startswith(c["okLabel"] + " "), f"the {a['id']} dialog's button repeats the verb of its title ({c['okLabel']!r})")
-    check(set(re.findall(r"\$\{(\w+)\}", text)) <= _cells, f"the {a['id']} dialog uses only cells the row has")
 check(by["g2"]["subject"] == "ServiceAccount sa (ns)" and by["g1"]["binding"] == "RoleBinding t/rb" and by["g1"]["role"] == "ClusterRole krateo-role-operator", "subject, binding and role read plainly")
 d = read("carol", decs=[decision("g1", "carol")])
 check([r["grantId"] for r in d["pending"]] == ["g2"] and [r["grantId"] for r in d["decidedRows"]] == ["g1"] and d["decidedRows"][0]["decision"] == "Revoke" and d["decidedRows"][0]["reviewedBy"] == "carol" and d["decidedRows"][0]["reviewedAt"] == "2026-06-01T00:00:00Z", "a decision by the assigned reviewer moves the grant to the decided list, timed by the object")
@@ -325,7 +330,7 @@ check(page(d_un2) == ["header", "report-alert", "decided"], "closed, unreadable,
 check(page(read("carol")) == ["header", "pending"], "an open review is unchanged: header and the pending list")
 check(page(read("carol", decs=[decision("g1", "carol")])) == ["header", "pending", "decided"], "an open review with a decision is unchanged: pending and decided")
 ma = md["access-review-manual-alert"]
-check(jq_bytes(tmpl(ma, "title"), d).decode() == "1 revocation couldn't be applied and needs a person", "the warning counts the revocations")
+check(jq_bytes(tmpl(ma, "title"), d).decode() == "1 revocation couldn’t be applied and needs a person", "the warning counts the revocations")
 info = jq_bytes(tmpl(md["access-review-report-info"], "markdown"), d).decode()
 check(sha in info and "sha256sum" in info, "the checksum is shown next to the report, with how to compare it")
 col = md["access-review-report-collapse"]["spec"]["widgetData"]
@@ -345,5 +350,155 @@ camp_c = closed_campaign(); camp_c["status"]["blockedReason"] = "x"
 check(page(read_closed(camp_c))[:2] == ["header", "blocked-alert"], "the reason comes before everything else on any campaign")
 lst_b = jq(ra["access-reviews"]["spec"]["filter"], {"campaigns": {"items": [{"metadata": {"name": "b", "creationTimestamp": "2026-01-01T00:00:00Z"}, "spec": {}, "status": {"phase": "Open", "blockedReason": "too large"}}]}})
 check(lst_b["campaigns"][0]["phase"] == "Open (blocked)", "the list says a blocked campaign is blocked")
+
+
+# --- THE KEYS CHANGE NOTHING IN ENGLISH ---
+# A text the page draws from data (a state word, a count, a sentence about a campaign) carries a catalog key and the
+# English parameters of that message beside the English text it always showed. Without the catalog, the text is as before;
+# with the English catalog, filling the message with the same parameters gives the same text. This runs every way the page
+# chooses a text, with the English catalog source (hack/fixtures/i18n-en.json) and a small ICU filler (hack/icu.py).
+sys.path.insert(0, os.path.join(ROOT, "hack"))
+import icu
+en = json.load(open(os.path.join(ROOT, "hack", "fixtures", "i18n-en.json")))
+reached = set()
+
+def evaluate(widget, data):
+    """the widgetData of the widget after its widgetDataTemplate ran over `data` (dataSource and the top-level fields)"""
+    out = json.loads(json.dumps(widget["spec"]["widgetData"]))
+    for t in widget["spec"].get("widgetDataTemplate") or []:
+        e = t["expression"].strip()
+        out[t["forPath"]] = jq(e[2:-1], data)
+    return out
+
+def says(catalog, key, params):
+    try:
+        return icu.fill(catalog[key], params or {})
+    except (KeyError, ValueError):
+        return None
+
+def same(label, literal, key, params, catalog=None):
+    ok = says(catalog or en, key, params) == literal
+    check(ok, f"{label}: the English catalog text of {key} gives the text the page shows" + ("" if ok else f" (page {literal!r}, catalog {says(catalog or en, key, params)!r})"))
+    reached.add(key)
+
+def fields(label, wd, names):
+    for f in names:
+        k = wd.get(f + "Key")
+        if k:
+            same(f"{label} {f}", wd[f], k, wd.get(f + "Params"))
+        else:
+            check(wd.get(f + "Key", "") == "" and isinstance(wd[f], str), f"{label} {f}: no key, the text is data or the campaign's own title ({str(wd[f])[:40]!r})")
+
+def cells_of(table, data):
+    return [c for row in evaluate(table, data)["dataSource"] for c in row]
+
+def unkeyed(cells, value_keys):
+    """cells of these columns that carry words of the chart and no key"""
+    return [c["stringValue"] for c in cells if c["valueKey"] in value_keys and not c.get("stringValueKey")]
+
+# the campaigns list
+def camp(name, phase="", ns=None, cluster=False, on="", blocked="", decided=2, total=6):
+    spec = {"scope": {"namespaces": ns or [], "includeClusterRoleBindings": cluster}}
+    if on:
+        spec["onExpiry"] = on
+    st = {"totalGrants": total, "decided": decided}
+    if phase:
+        st["phase"] = phase
+    if blocked:
+        st["blockedReason"] = blocked
+    return {"metadata": {"name": name, "creationTimestamp": "2026-01-01T00:00:00Z"}, "spec": spec, "status": st}
+items = [camp("a"), camp("b", "InReview", ["x", "y"], True, "Revoke"), camp("c", "Closed", [], True, "Keep"), camp("d", "Open", ["z"], False, "Keep", "too large"), camp("e", "Mystery", ["z"], False, "Odd")]
+rows_l = jq(ra["access-reviews"]["spec"]["filter"], {"campaigns": {"items": items}})
+camps = md["access-reviews-campaigns"]
+cl = cells_of(camps, rows_l)
+for c in cl:
+    if c.get("stringValueKey"):
+        same(f"campaigns table {c['valueKey']}", c["stringValue"], c["stringValueKey"], c.get("stringValueParams"))
+check(unkeyed(cl, {"progress"}) == [] and {c["stringValue"] for c in cl if c["valueKey"] == "progress"} == {"2 of 6"}, "campaigns table: every Decided cell is the sentence of two numbers")
+check(sorted(unkeyed(cl, {"scope", "phase", "onExpiry"})) == ["Mystery", "Odd", "z", "z"], "campaigns table: only data is left without a key (a namespace list, a phase or an expiry word the controller does not write)")
+check(set(unkeyed(cells_of(camps, {"campaigns": [dict(r, deadline="") for r in rows_l["campaigns"]]}), {"deadline"})) == {"—"}, "campaigns table: an empty deadline is the dash, no words")
+# the sentence a person reads, planted: a catalog text that drifts from the page is caught
+drift = dict(en); drift["app.access-reviews.campaigns-table.progress"] = "{decided} out of {total}"
+check(says(drift, "app.access-reviews.campaigns-table.progress", {"decided": 2, "total": 6}) != "2 of 6", "planted: a catalog text that differs from the page is not equal to it (the comparison discriminates)")
+check(unkeyed([dict(c, stringValueKey="") for c in cl], {"scope"}) != [], "planted: a state word without its key is found by the coverage check")
+
+# the campaign page header
+hd = md["access-review-detail-header"]
+def head(dd):
+    return evaluate(hd, dd)
+def camp_d(phase, deadline="2030-01-01T00:00:00Z", on="Keep"):
+    c = campaign(phase); c["spec"]["deadline"] = deadline; c["spec"]["onExpiry"] = on
+    return c
+for label, dd in (
+    ("not found", jq(f, {"username": "carol"})),
+    ("snapshot missing", read("carol", snapshot=None)),
+    ("in review, deadline, keep", read("carol", camp=camp_d("InReview"))),
+    ("in review, deadline, revoke", read("carol", camp=camp_d("InReview", on="Revoke"))),
+    ("open, no deadline", read("carol", camp=camp_d("Open", deadline=""))),
+    ("closed without a readable report", read_closed(evidence=None)),
+    ("closed, report, deadline, revoke", read_closed()),
+    ("closed, report, deadline, keep", read_closed(dict(closed_campaign(), spec={"title": "Q", "deadline": "2030-02-01T00:00:00Z", "onExpiry": "Keep"}))),
+    ("closed, report, no deadline", read_closed(dict(closed_campaign(), spec={"title": "Q", "onExpiry": "Keep"})))):
+    fields("header (" + label + ")", head(dd), ["title", "subtitle"])
+check(head(read("carol"))["title"] == "Q" and not head(read("carol")).get("titleKey"), "header: the campaign's own title is shown as it is, never shadowed by a catalog text")
+check(head(jq(f, {"username": "carol"}))["titleKey"] == "app.access-reviews.detail-header.title-not-found", "header: not found has its title key")
+
+# alerts
+ma = md["access-review-manual-alert"]
+two = closed_campaign(); two["status"]["manualActions"] = two["status"]["manualActions"] + [{"grantID": "g4", "reason": "remove by hand"}]
+for label, dd in (("one", read_closed()), ("two", read_closed(two))):
+    fields(f"manual alert ({label})", evaluate(ma, dd), ["title", "description"])
+ra_ = md["access-review-report-alert"]
+for label, dd in (("mismatch", read_closed(closed_campaign(status_sha="0" * 64))), ("no checksum recorded", read_closed(closed_campaign(status_sha=""))), ("unreadable", read_closed(evidence=None))):
+    fields(f"report alert ({label})", evaluate(ra_, dd), ["title", "description"])
+
+# the line above the report
+inf = md["access-review-report-info"]
+fields("report info (report named)", evaluate(inf, read_closed()), ["markdown"])
+fields("report info (report named, no checksum yet)", evaluate(inf, read_closed(closed_campaign(status_sha=""))), ["markdown"])
+no_ref = closed_campaign(ref=False)
+fields("report info (no report object named)", evaluate(inf, read_closed(no_ref)), ["markdown"])
+bad_ev = {"data": {"evidence.json": "not json"}, "metadata": {"annotations": {}}}
+check(evaluate(inf, read_closed(evidence=bad_ev)).get("markdownKey", "") == "", "report info: a report that is not JSON has no summary to translate, so no key (the literal shows)")
+
+# the tables of grants and outcomes
+dec = [decision("g1", "carol", "Approve", "q"), decision("g2", "erin", "Revoke", "q")]
+dd = read("carol", decs=dec)
+gd = cells_of(md["access-review-grants-decided"], dd)
+for c in gd:
+    if c.get("stringValueKey"):
+        same(f"decided grants {c['valueKey']}", c["stringValue"], c["stringValueKey"], c.get("stringValueParams"))
+check(unkeyed(gd, {"decision"}) == [] and {c["stringValue"] for c in gd if c["valueKey"] == "decision"} == {"Approve", "Revoke"}, "decided grants: Approve and Revoke are keyed")
+ev_obj = json.loads(payload_text)
+ev_obj["grants"][0].pop("outcome", None)
+ev_unknown = {"data": {"evidence.json": json.dumps(ev_obj)}, "metadata": fixture["metadata"]}
+for label, dd2 in (("every outcome", read_closed()), ("an outcome the report does not hold", read_closed(evidence=ev_unknown))):
+    oc = cells_of(md["access-review-outcomes"], dd2)
+    for c in oc:
+        if c.get("stringValueKey"):
+            same(f"outcomes ({label}) {c['valueKey']}", c["stringValue"], c["stringValueKey"], c.get("stringValueParams"))
+    check(unkeyed(oc, {"outcome"}) == [], f"outcomes ({label}): every outcome is keyed")
+check(len({c["stringValueKey"] for c in cells_of(md["access-review-outcomes"], read_closed()) if c["valueKey"] == "outcome"}) == 5, "outcomes: the five outcomes of the report have five keys")
+
+# every key is reached: the static ones in the widgets, the rest by the cases above
+def static_keys(node):
+    out = set()
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k.endswith("Key") and isinstance(v, str) and v.startswith("app.access-reviews."):
+                out.add(v)
+            out |= static_keys(v)
+    elif isinstance(node, list):
+        for v in node:
+            out |= static_keys(v)
+    return out
+static = set()
+for w in widgets:
+    static |= static_keys(w["spec"].get("widgetData") or {})
+static |= {v for w in widgets if w["kind"] == "Flex" for k, v in w["metadata"].get("annotations", {}).items() if k.endswith("-key") and v.startswith("app.access-reviews.")}
+forms = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced"}
+check(len(forms & reached) == 1, f"the report line is rendered in exactly one of its two forms ({sorted(forms & reached)})")
+reached |= forms
+check(set(en) == static | reached, f"every catalog text is reached, by a widget or by one of the cases above (unreached: {sorted(set(en) - static - reached)[:4]}, not in the catalog: {sorted((static | reached) - set(en))[:4]})")
 
 sys.exit(1 if fails else 0)

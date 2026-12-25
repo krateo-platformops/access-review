@@ -75,10 +75,16 @@ spec:
     - forPath: title
       expression: >-
         ${ (.manualCount // 0) as $n
-           | ($n | tostring) + (if $n == 1 then " revocation couldn't be applied and needs a person" else " revocations couldn't be applied and need a person" end) }
+           | ($n | tostring) + (if $n == 1 then " revocation couldn’t be applied and needs a person" else " revocations couldn’t be applied and need a person" end) }
     - forPath: description
       expression: >-
-        ${ "The people below were decided to lose access but still hold it. The reason says what to do." }
+        ${ "It was decided that these people lose access, but they still hold it. The reason says what to do." }
+    - forPath: titleKey
+      expression: '${ "app.access-reviews.manual-alert.title" }'
+    - forPath: titleParams
+      expression: '${ { count: (.manualCount // 0) } }'
+    - forPath: descriptionKey
+      expression: '${ "app.access-reviews.manual-alert.description" }'
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Alert
@@ -106,8 +112,20 @@ spec:
     - forPath: description
       expression: >-
         ${ if .reportState == "unreadable" then "The campaign is closed, but its report ConfigMap could not be read (or understood) by you. What the page shows below is the decisions only. Ask an administrator, who can read the ConfigMap directly."
-           elif .reportState == "mismatch" then "The checksum recorded on the report (" + (if .reportSha == "" then "none" else .reportSha end) + ") and the one recorded in the campaign's status (" + (if .reportStatusSha == "" then "none" else .reportStatusSha end) + ") are not the same. Do not rely on this report until an administrator has looked at it."
+           elif .reportState == "mismatch" then "The checksum recorded on the report (" + (if .reportSha == "" then "none" else .reportSha end) + ") and the one recorded in the campaign’s status (" + (if .reportStatusSha == "" then "none" else .reportStatusSha end) + ") are not the same. Do not rely on this report until an administrator has looked at it."
            else "" end }
+    - forPath: titleKey
+      expression: >-
+        ${ if .reportState == "unreadable" then "app.access-reviews.report-alert.title-unreadable"
+           elif .reportState == "mismatch" then "app.access-reviews.report-alert.title-mismatch"
+           else "" end }
+    - forPath: descriptionKey
+      expression: >-
+        ${ if .reportState == "unreadable" then "app.access-reviews.report-alert.description-unreadable"
+           elif .reportState == "mismatch" then "app.access-reviews.report-alert.description-mismatch"
+           else "" end }
+    - forPath: descriptionParams
+      expression: '${ { sha: (if (.reportSha // "") == "" then "none" else .reportSha end), statusSha: (if (.reportStatusSha // "") == "" then "none" else .reportStatusSha end) } }'
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Markdown
@@ -128,13 +146,27 @@ spec:
     - forPath: markdown
       expression: >-
         ${ "**Report** closed " + (if .reportClosedAt == "" then "at an unknown time" else .reportClosedAt end) + ". " + .reportSummary + ".\n\n"
-           + "**sha256** `" + (if .reportSha == "" then "none recorded" else .reportSha end) + "`\n\n"
+           + "**sha256** `" + (if .reportSha == "" then "none recorded" else .reportSha end) + "`"
            + (if (.reportRef.name // "") == "" then "" else
 {{- if $plain }}
-              "To compare, use the Download button on the report text below: the file it gives is the report exactly as recorded, and its sha256 (`sha256sum` of the file) must be this value. The other way is to hash the ConfigMap's own text: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. The table's own export is a readable copy and does not hash to it." end) }
+              "\n\nTo compare, use the Download button on the report text below: the file it gives is the report exactly as recorded, and its sha256 (`sha256sum` of the file) must be this value. The other way is to hash the ConfigMap’s own text: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. The table’s own export is a readable copy and does not hash to it." end) }
 {{- else }}
-              "To compare, get the exact text and hash it: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. It must print this value. The text below is for reading and has no Download in this portal version (it needs frontend 1.8.232 or later), and the table's own export is a readable copy: neither hashes to it." end) }
+              "\n\nTo compare, get the exact text and hash it: `kubectl -n " + .reportRef.namespace + " get configmap " + .reportRef.name + " -o jsonpath='{.data.evidence\\.json}' | sha256sum`. It must print this value. The text below is for reading and has no Download in this portal version (it needs frontend 1.8.232 or later), and the table’s own export is a readable copy: neither hashes to it." end) }
 {{- end }}
+    - forPath: markdownKey
+      expression: >-
+        ${ if (.reportSummary // "") == "" then ""
+           elif (.reportRef.name // "") == "" then "app.access-reviews.report.info-short"
+           else "app.access-reviews.report.info-{{ if $plain }}plain{{ else }}fenced{{ end }}" end }
+    - forPath: markdownParams
+      expression: >-
+        ${ (.reportCounts // {}) as $c
+           | { closedAt: (if .reportClosedAt == "" then "unknown" else .reportClosedAt end),
+               total: ($c.total // 0), kept: ($c.kept // 0), revoked: ($c.revoked // 0), expiredKept: ($c.expiredKept // 0),
+               expiredRevoked: ($c.expiredRevoked // 0), manual: ($c.manual // 0),
+               sha: (if .reportSha == "" then "none" else .reportSha end),
+               namespace: (.reportRef.namespace // ""), name: (.reportRef.name // ""),
+               jsonpath: "'{.data.evidence\\.json}'" } }
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Markdown
@@ -187,7 +219,7 @@ spec:
       - key: report
         label: Report as recorded (JSON, for reading)
         labelKey: app.access-reviews.report.collapse-label
-        extra: closed by default; the exact file is the ConfigMap's own text
+        extra: closed by default; the exact file is the ConfigMap’s own text
         extraKey: app.access-reviews.report.collapse-extra
         resourceRefId: report-json
 {{- end }}

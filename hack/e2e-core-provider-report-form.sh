@@ -36,7 +36,7 @@ spec:
   names: {kind: RESTAction, plural: restactions}
   versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
 YAML
-crds 1.8.193
+crds 1.8.199
 
 kubectl create ns krateo-system >/dev/null 2>&1
 echo "== core-provider $CPV"
