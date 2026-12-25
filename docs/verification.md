@@ -127,6 +127,8 @@ real RBAC authorizer:
 - step 10: a campaign mixing a revocation on `edit` (not listed) with a plain
   delete applies the delete, lists the other in `status.manualActions` and in
   the evidence (`ManualActionRequired`), and closes;
+- reviewer decisions are written as the reviewer (`kubectl --as=<reviewer>`), as the portal does, with the chart's decision
+  admission on (its default); a cluster admin writing a decision for someone else is refused by that admission;
 - the controller logs no `Forbidden`.
 
 ```sh
