@@ -203,6 +203,11 @@ spec:
 EOF
 waitFor 60 sh -c '[ "$(kubectl get accessreviewcampaign e2e -o jsonpath={.status.phase})" = InReview ]' \
   && pass "campaign reached InReview" || { fail "campaign phase: '$(phase)'"; diagnose; }
+# Decisions are written as the reviewer, as the portal does: the chart's decision admission (default on) refuses a decision whose
+# reviewedBy is not the authenticated caller, so a cluster admin writing someone else's decision is refused. The reviewers
+# only need the right to patch campaigns; who may decide for which grant is the controller's and the policy's business.
+kubectl create clusterrole e2e-campaign-decider --verb=get,patch --resource=accessreviewcampaigns >/dev/null 2>&1
+kubectl create clusterrolebinding e2e-campaign-deciders --clusterrole=e2e-campaign-decider --user=alpha.owner --user=beta.owner --user=delta.owner >/dev/null 2>&1
 SNAP=$(kubectl -n "$NS" get cm e2e-snapshot -o json 2>/dev/null)
 expect "$(printf %s "$SNAP" | jq -r '.immutable')" "true" "snapshot ConfigMap is immutable"
 GRANTS=$(printf %s "$SNAP" | jq -r '.data["grants.json"]')
@@ -222,7 +227,7 @@ DEC=$(jq -n -c --arg now "$NOW" \
      {grantID: $a, decision: "Revoke",  reviewedBy: "alpha.owner", reviewedAt: $now, comment: "no longer needed"},
      {grantID: $b, decision: "Approve", reviewedBy: "alpha.owner", reviewedAt: $now},
      {grantID: $d, decision: "Approve", reviewedBy: "alpha.owner", reviewedAt: $now}]}}')
-kubectl patch accessreviewcampaign e2e --type merge -p "$DEC" >/dev/null && pass "decisions recorded" || fail "decisions patch"
+kubectl patch accessreviewcampaign e2e --as=alpha.owner --type merge -p "$DEC" >/dev/null && pass "decisions recorded" || fail "decisions patch"
 waitFor 90 sh -c '[ "$(kubectl get accessreviewcampaign e2e -o jsonpath={.status.phase})" = Closed ]' \
   && pass "campaign reached Closed" || { fail "campaign phase: '$(phase)'"; diagnose; }
 expect "$(kubectl -n tenant-a get rolebinding view-mario -o name 2>/dev/null)" "" "view-mario deleted (its only subject revoked)"
@@ -268,7 +273,7 @@ waitFor 60 sh -c '[ "$(kubectl get accessreviewcampaign e2e-single -o jsonpath={
   && pass "e2e-single reached InReview" || fail "e2e-single phase: '$(kubectl get accessreviewcampaign e2e-single -o jsonpath={.status.phase})'"
 G2=$(kubectl -n "$NS" get cm e2e-single-snapshot -o json 2>/dev/null | jq -r '.data["grants.json"]')
 gid2() { printf %s "$G2" | jq -r --arg u "$1" '.[] | select(.subjectName == $u) | .id'; }
-kubectl patch accessreviewcampaign e2e-single --type merge -p "$(jq -n -c --arg a "$(gid2 anna)" --arg p "$(gid2 paolo)" \
+kubectl patch accessreviewcampaign e2e-single --as=beta.owner --type merge -p "$(jq -n -c --arg a "$(gid2 anna)" --arg p "$(gid2 paolo)" \
   '{spec: {decisions: [{grantID: $a, decision: "Revoke", reviewedBy: "beta.owner"}, {grantID: $p, decision: "Approve", reviewedBy: "beta.owner"}]}}')" >/dev/null
 waitFor 90 sh -c '[ "$(kubectl get accessreviewcampaign e2e-single -o jsonpath={.status.phase})" = Closed ]' \
   && pass "e2e-single reached Closed" || fail "e2e-single phase: '$(kubectl get accessreviewcampaign e2e-single -o jsonpath={.status.phase})'"
@@ -304,7 +309,7 @@ EOF
     && pass "e2e-manual reached InReview" || fail "e2e-manual phase: '$(kubectl get accessreviewcampaign e2e-manual -o jsonpath={.status.phase})'"
   G3=$(kubectl -n "$NS" get cm e2e-manual-snapshot -o json 2>/dev/null | jq -r '.data["grants.json"]')
   gid3() { printf %s "$G3" | jq -r --arg u "$1" '.[] | select(.subjectName == $u) | .id'; }
-  kubectl patch accessreviewcampaign e2e-manual --type merge -p "$(jq -n -c --arg c "$(gid3 carol)" --arg d "$(gid3 dave)" --arg e "$(gid3 erin)" \
+  kubectl patch accessreviewcampaign e2e-manual --as=delta.owner --type merge -p "$(jq -n -c --arg c "$(gid3 carol)" --arg d "$(gid3 dave)" --arg e "$(gid3 erin)" \
     '{spec: {decisions: [{grantID: $c, decision: "Revoke", reviewedBy: "delta.owner"}, {grantID: $d, decision: "Approve", reviewedBy: "delta.owner"}, {grantID: $e, decision: "Revoke", reviewedBy: "delta.owner"}]}}')" >/dev/null
   waitFor 90 sh -c '[ "$(kubectl get accessreviewcampaign e2e-manual -o jsonpath={.status.phase})" = Closed ]' \
     && pass "e2e-manual reached Closed despite the revocation it may not apply" || { fail "e2e-manual phase: '$(kubectl get accessreviewcampaign e2e-manual -o jsonpath={.status.phase})'"; diagnose; }
