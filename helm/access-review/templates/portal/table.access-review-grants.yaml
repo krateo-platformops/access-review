@@ -94,7 +94,7 @@ spec:
           confirmation:
 {{- if eq $verb "approve" }}
             {{- /* The words name WHOSE and WHICH right is meant: the catalog messages take the row's cells as parameters (${subject}, ${role}, ${where}, ${namespace}, ${binding}), filled in when the button is clicked. The literals are the English fallback, with the same cells in plain words. */}}
-            title: Approve ${subject}'s access?
+            title: Approve ${subject}’s access?
             titleKey: app.access-reviews.grants-table.approve-confirm.title-named
             titleParams:
               subject: '${subject}'
@@ -111,7 +111,7 @@ spec:
           successMessage: Grant approved
           successMessageKey: app.access-reviews.grants-table.approve-success
 {{- else }}
-            title: Revoke ${subject}'s access?
+            title: Revoke ${subject}’s access?
             titleKey: app.access-reviews.grants-table.revoke-confirm.title-named
             titleParams:
               subject: '${subject}'

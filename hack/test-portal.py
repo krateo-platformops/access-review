@@ -330,7 +330,7 @@ check(page(d_un2) == ["header", "report-alert", "decided"], "closed, unreadable,
 check(page(read("carol")) == ["header", "pending"], "an open review is unchanged: header and the pending list")
 check(page(read("carol", decs=[decision("g1", "carol")])) == ["header", "pending", "decided"], "an open review with a decision is unchanged: pending and decided")
 ma = md["access-review-manual-alert"]
-check(jq_bytes(tmpl(ma, "title"), d).decode() == "1 revocation couldn't be applied and needs a person", "the warning counts the revocations")
+check(jq_bytes(tmpl(ma, "title"), d).decode() == "1 revocation couldn’t be applied and needs a person", "the warning counts the revocations")
 info = jq_bytes(tmpl(md["access-review-report-info"], "markdown"), d).decode()
 check(sha in info and "sha256sum" in info, "the checksum is shown next to the report, with how to compare it")
 col = md["access-review-report-collapse"]["spec"]["widgetData"]
