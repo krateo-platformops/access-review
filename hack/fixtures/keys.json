@@ -121,8 +121,9 @@
     "columns[2].titleKey": "app.access-reviews.campaigns-table.column-state",
     "columns[3].titleKey": "app.access-reviews.campaigns-table.column-decided",
     "columns[4].titleKey": "app.access-reviews.campaigns-table.column-revoked",
-    "columns[5].titleKey": "app.access-reviews.campaigns-table.column-deadline",
-    "columns[6].titleKey": "app.access-reviews.campaigns-table.column-on-expiry",
+    "columns[5].titleKey": "app.access-reviews.campaigns-table.column-needs-person",
+    "columns[6].titleKey": "app.access-reviews.campaigns-table.column-deadline",
+    "columns[7].titleKey": "app.access-reviews.campaigns-table.column-on-expiry",
     "expr:dataSource": [
       "app.access-reviews.campaigns-table.progress",
       "app.access-reviews.campaigns-table.scope-all",

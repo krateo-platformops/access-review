@@ -129,6 +129,9 @@ type revocationPlan struct {
 	bindings []*bindingRevocation
 	// errs: bindings that could not be read; the others are still planned.
 	errs []error
+	// unread: ids of revoked grants in a binding that could not be read, not applied by this controller: whether the
+	// subject still has the access is not known.
+	unread []string
 	// alreadyApplied counts the revoked grants found already in effect (the
 	// binding or the subject gone): nothing to write, so nothing to record.
 	alreadyApplied int
@@ -143,6 +146,19 @@ func (p *revocationPlan) pending() int {
 		}
 	}
 	return n
+}
+
+// inEffect reports whether the revocation of a grant the plan was made for is in effect: its subject was found no
+// longer in the binding. A grant still to apply, left to a person or unread is not.
+func (p *revocationPlan) inEffect(id string) bool {
+	for _, b := range p.bindings {
+		for _, g := range b.grants {
+			if g.ID == id {
+				return false
+			}
+		}
+	}
+	return !contains(p.unread, id)
 }
 
 // manualReasons maps the grant id of each revocation left to a human to its reason.
@@ -242,6 +258,11 @@ func (e *external) planRevocations(ctx context.Context, cr *campaignv1alpha1.Acc
 		subjects, obj, err := e.getBindingSubjects(ctx, gs[0])
 		if err != nil {
 			plan.errs = append(plan.errs, err)
+			for _, g := range gs {
+				if !contains(cr.Status.AppliedRevocations, g.ID) {
+					plan.unread = append(plan.unread, g.ID)
+				}
+			}
 			continue
 		}
 		if obj == nil {

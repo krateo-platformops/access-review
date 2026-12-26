@@ -33,6 +33,9 @@ spec:
       - valueKey: revoked
         title: Revoked
         titleKey: app.access-reviews.campaigns-table.column-revoked
+      - valueKey: needsPerson
+        title: Needs a person
+        titleKey: app.access-reviews.campaigns-table.column-needs-person
       - valueKey: deadline
         title: Deadline
         titleKey: app.access-reviews.campaigns-table.column-deadline
@@ -59,6 +62,7 @@ spec:
                 else cell("phase"; .phase) end),
                pcell("progress"; (.decided | tostring) + " of " + (.total | tostring); "app.access-reviews.campaigns-table.progress"; { decided: .decided, total: .total }),
                cell("revoked"; .revoked),
+               cell("needsPerson"; .needsPerson),
                (cell("deadline"; (.deadline | dash)) + (if .deadline != "" then { format: "date" } else {} end)),
                (if (.onExpiry | inset(["Keep", "Revoke"])) then kcell("onExpiry"; .onExpiry; "app.access-reviews.on-expiry." + .onExpiry) else cell("onExpiry"; .onExpiry) end),
                cell("routeName"; .name)

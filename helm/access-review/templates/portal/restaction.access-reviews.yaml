@@ -37,6 +37,7 @@ spec:
         total: (.status.totalGrants | n),
         decided: (.status.decided | n),
         revoked: (.status.revoked | n),
+        needsPerson: ((.status.needsPerson // ((.status.manualActions // []) | length)) | n),
         createdAt: (.metadata.creationTimestamp | s) };
     { campaigns: ([ (.campaigns.items // [])[] | row ] | sort_by(.createdAt) | reverse) }
 {{- end }}

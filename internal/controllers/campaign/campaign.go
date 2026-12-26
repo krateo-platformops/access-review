@@ -244,7 +244,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}
 	cr.Status.IgnoredDecisions = ignored
 	total := len(grants)
-	decided, approved, revoked := 0, 0, 0
+	decided, approved := 0, 0
 	for _, g := range grants {
 		d, ok := decisions[g.ID]
 		if !ok {
@@ -254,14 +254,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		switch d.Decision {
 		case campaignv1alpha1.DecisionApprove:
 			approved++
-		case campaignv1alpha1.DecisionRevoke:
-			revoked++
 		}
 	}
 	cr.Status.TotalGrants = ptr.To(total)
 	cr.Status.Decided = ptr.To(decided)
 	cr.Status.Approved = ptr.To(approved)
-	cr.Status.Revoked = ptr.To(revoked)
 	cr.Status.Pending = ptr.To(total - decided)
 
 	evCM, err := e.getEvidence(ctx, cr)
@@ -279,6 +276,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		cr.Status.ClosedAt = ptr.To(evCM.CreationTimestamp)
 		cr.Status.EvidenceSHA256 = evCM.Annotations[report.ChecksumAnnotation]
 		cr.Status.ManualActions = manualActionsOf(ev)
+		// The report's own count: a revocation left to a person is not in it.
+		cr.Status.Revoked = ptr.To(ev.Summary.Revoked)
+		cr.Status.NeedsPerson = ptr.To(len(cr.Status.ManualActions))
 		cr.SetConditions(commonv1.Available().WithMessage("campaign closed: evidence report emitted" + manualSuffix(len(cr.Status.ManualActions))))
 		e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
 		return reconciler.ExternalObservation{
@@ -292,6 +292,14 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 
 	plan := e.planRevocations(ctx, cr, grants, decisions, expired)
 	cr.Status.ManualActions = plan.manualActions()
+	revoked := 0
+	for _, g := range grants {
+		if d, ok := decisions[g.ID]; ok && d.Decision == campaignv1alpha1.DecisionRevoke && plan.inEffect(g.ID) {
+			revoked++
+		}
+	}
+	cr.Status.Revoked = ptr.To(revoked)
+	cr.Status.NeedsPerson = ptr.To(len(cr.Status.ManualActions))
 	manual := manualSuffix(len(cr.Status.ManualActions))
 
 	// A binding that cannot be read must not keep the others from being
@@ -383,6 +391,7 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	err = e.applyRevocations(ctx, cr, plan, decisions)
 	e.excluded.Add(ctx, auditActionRevoke, auditing.ReasonAlreadyApplied, plan.alreadyApplied)
 	cr.Status.ManualActions = plan.manualActions()
+	cr.Status.NeedsPerson = ptr.To(len(cr.Status.ManualActions))
 	if err != nil {
 		return err
 	}
