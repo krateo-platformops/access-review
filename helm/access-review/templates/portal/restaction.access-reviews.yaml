@@ -31,7 +31,7 @@ spec:
         clusterWide: ((.spec.scope.includeClusterRoleBindings // false) == true),
         deadline: (.spec.deadline | s),
         onExpiry: ((.spec.onExpiry | s) | if . == "" then "Keep" else . end),
-        phase: (((.status.phase | s) | if . == "" then "Open" else . end) + (if (.status.blockedReason | s) != "" then " (blocked)" else "" end)),
+        phase: (((.status.phase | s) | if . == "" then "Open" elif . == "InReview" then "In review" else . end) + (if (.status.blockedReason | s) != "" then " (blocked)" else "" end)),
         phaseCode: ((.status.phase | s) | if . == "" then "Open" else . end),
         blocked: ((.status.blockedReason | s) != ""),
         total: (.status.totalGrants | n),

@@ -74,9 +74,9 @@ spec:
       expression: >-
         ${ if (.found // false) | not then "No campaign with that name, or you may not read it."
            elif (.snapshotMissing // false) then "The snapshot of the grants could not be read."
-           elif (.closed // false) and ((.reportSummary // "") != "") then (.phase + ": " + .reportSummary + "."
+           elif (.closed // false) and ((.reportSummary // "") != "") then ((if .phase == "InReview" then "In review" else .phase end) + ": " + .reportSummary + "."
                  + (if (.deadline // "") != "" then " Deadline " + .deadline + ", then undecided grants were " + (if .onExpiry == "Revoke" then "revoked." else "kept." end) else "" end))
-           else (.phase + ": " + (.decided | tostring) + " of " + (.total | tostring) + " grants decided, " + (.revoked | tostring) + " revoked."
+           else ((if .phase == "InReview" then "In review" else .phase end) + ": " + (.decided | tostring) + " of " + (.total | tostring) + " grants decided, " + (.revoked | tostring) + " revoked."
                  + (if (.deadline // "") != "" then " Deadline " + .deadline + ", then undecided grants are " + (if .onExpiry == "Revoke" then "revoked." else "kept." end) else "" end)) end }
     - forPath: titleKey
       expression: '${ if (.found // false) then "" else "app.access-reviews.detail-header.title-not-found" end }'
