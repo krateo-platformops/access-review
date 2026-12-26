@@ -230,8 +230,14 @@ type AccessReviewCampaignStatus struct {
 	// Approved: number of grants approved (kept).
 	Approved *int `json:"approved,omitempty"`
 
-	// Revoked: number of grants revoked.
+	// Revoked: number of grants a reviewer decided to revoke whose revocation is in effect: the subject is no longer
+	// in the binding. A revocation that is still to apply, or that needs a person, is not counted.
 	Revoked *int `json:"revoked,omitempty"`
+
+	// NeedsPerson: number of revocations the controller does not apply itself, listed in manualActions. The subject
+	// keeps the access until somebody removes it by hand.
+	// +optional
+	NeedsPerson *int `json:"needsPerson,omitempty"`
 
 	// Pending: number of grants still awaiting a decision.
 	Pending *int `json:"pending,omitempty"`
@@ -305,6 +311,7 @@ type AccessReviewCampaignStatus struct {
 // +kubebuilder:printcolumn:name="GRANTS",type="integer",JSONPath=".status.totalGrants"
 // +kubebuilder:printcolumn:name="DECIDED",type="integer",JSONPath=".status.decided"
 // +kubebuilder:printcolumn:name="REVOKED",type="integer",JSONPath=".status.revoked"
+// +kubebuilder:printcolumn:name="NEEDS-PERSON",type="integer",JSONPath=".status.needsPerson"
 // +kubebuilder:printcolumn:name="DEADLINE",type="string",JSONPath=".spec.deadline"
 // +kubebuilder:printcolumn:name="READY",type="string",JSONPath=".status.conditions[?(@.type=='Ready')].status"
 // +kubebuilder:printcolumn:name="SYNCED",type="string",JSONPath=".status.conditions[?(@.type=='Synced')].status"
