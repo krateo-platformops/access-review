@@ -31,6 +31,9 @@ spec:
     - jsonPath: .status.revoked
       name: REVOKED
       type: integer
+    - jsonPath: .status.needsPerson
+      name: NEEDS-PERSON
+      type: integer
     - jsonPath: .spec.deadline
       name: DEADLINE
       type: string
@@ -402,6 +405,11 @@ spec:
                   - subjectName
                   type: object
                 type: array
+              needsPerson:
+                description: |-
+                  NeedsPerson: number of revocations the controller does not apply itself, listed in manualActions. The subject
+                  keeps the access until somebody removes it by hand.
+                type: integer
               pending:
                 description: 'Pending: number of grants still awaiting a decision.'
                 type: integer
@@ -425,7 +433,9 @@ spec:
                 format: date-time
                 type: string
               revoked:
-                description: 'Revoked: number of grants revoked.'
+                description: |-
+                  Revoked: number of grants a reviewer decided to revoke whose revocation is in effect: the subject is no longer
+                  in the binding. A revocation that is still to apply, or that needs a person, is not counted.
                 type: integer
               snapshotAt:
                 description: 'SnapshotAt: when the snapshot was taken.'

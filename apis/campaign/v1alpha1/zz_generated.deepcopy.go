@@ -128,6 +128,11 @@ func (in *AccessReviewCampaignStatus) DeepCopyInto(out *AccessReviewCampaignStat
 		*out = new(int)
 		**out = **in
 	}
+	if in.NeedsPerson != nil {
+		in, out := &in.NeedsPerson, &out.NeedsPerson
+		*out = new(int)
+		**out = **in
+	}
 	if in.Pending != nil {
 		in, out := &in.Pending, &out.Pending
 		*out = new(int)

@@ -2,6 +2,7 @@ app.access-reviews.blocked-alert.title
 app.access-reviews.campaigns-table.column-campaign
 app.access-reviews.campaigns-table.column-deadline
 app.access-reviews.campaigns-table.column-decided
+app.access-reviews.campaigns-table.column-needs-person
 app.access-reviews.campaigns-table.column-on-expiry
 app.access-reviews.campaigns-table.column-revoked
 app.access-reviews.campaigns-table.column-scope
