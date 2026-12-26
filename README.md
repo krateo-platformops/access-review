@@ -27,6 +27,9 @@ Open ──snapshot──▶ InReview ──all decided / deadline──▶ Clos
    [RBAC](#rbac-the-roles-the-controller-may-rebind)); any other such
    revocation is listed in `status.manualActions` for a human and does not
    hold the campaign. One failing revocation never stops the others.
+   `status.revoked` (column `REVOKED`) counts only the revocations in effect;
+   `status.needsPerson` (column `NEEDS-PERSON`) counts the ones listed in
+   `status.manualActions`, whose subject still has the access.
 3. **Closed** — once every grant is decided, or the `spec.deadline` expires
    (undecided grants handled per `spec.onExpiry`: `Keep`, default, or
    `Revoke`), the controller writes a **report** of the campaign: a

@@ -145,6 +145,10 @@ rows = lst["campaigns"]
 check([r["name"] for r in rows] == ["new", "old"], "campaigns list newest first")
 check(rows[0]["title"] == "new" and rows[0]["scope"] == "All namespaces" and rows[0]["phase"] == "Open" and rows[0]["onExpiry"] == "Keep" and rows[0]["total"] == 0, "a bare campaign reads as Open, all namespaces, Keep, 0 grants")
 check(rows[1]["title"] == "Old one" and rows[1]["scope"] == "a, b + cluster-wide bindings" and rows[1]["revoked"] == 1 and rows[1]["decided"] == 4, "a closed campaign shows its title, scope and counts")
+np = jq(ra["access-reviews"]["spec"]["filter"], {"campaigns": {"items": [
+    {"metadata": {"name": "a"}, "spec": {}, "status": {"phase": "Closed", "totalGrants": 6, "decided": 6, "revoked": 2, "needsPerson": 1}},
+    {"metadata": {"name": "b"}, "spec": {}, "status": {"phase": "Closed", "revoked": 3, "manualActions": [{"grantID": "g"}]}}]}})["campaigns"]
+check({r["name"]: r.get("needsPerson") for r in np} == {"a": 1, "b": 1}, "the list shows the revocations that need a person, also for a status written without the count")
 check(jq(ra["access-reviews"]["spec"]["filter"], {})["campaigns"] == [], "no campaigns reads as an empty list")
 
 grants = [

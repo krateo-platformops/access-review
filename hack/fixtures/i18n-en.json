@@ -4,6 +4,7 @@
   "app.access-reviews.campaigns-table.column-deadline": "Deadline",
   "app.access-reviews.campaigns-table.column-decided": "Decided",
   "app.access-reviews.campaigns-table.column-on-expiry": "On expiry",
+  "app.access-reviews.campaigns-table.column-needs-person": "Needs a person",
   "app.access-reviews.campaigns-table.column-revoked": "Revoked",
   "app.access-reviews.campaigns-table.column-scope": "Scope",
   "app.access-reviews.campaigns-table.column-state": "State",
