@@ -36,6 +36,8 @@ done
 
 step "1. A collector, an endpoint that never answers, and the chart"
 kubectl create ns "$NS" >/dev/null 2>&1
+# The API server refuses pods until the namespace has its default ServiceAccount.
+within 60 kubectl -n "$NS" get serviceaccount default || { echo "no default ServiceAccount"; exit 2; }
 kubectl -n "$NS" apply -f - >/dev/null <<YAML || { echo "apply"; exit 2; }
 apiVersion: v1
 kind: ConfigMap
