@@ -921,3 +921,46 @@ func TestAnnouncedStepIsNotSettledFromTheCache(t *testing.T) {
 		t.Errorf("control: %d records of another revocation, want 1", n)
 	}
 }
+
+// Somebody gets a binding between its read and its delete: that subject stays, the reviewed one goes in the next pass.
+func TestSubjectAddedBeforeTheDeleteStays(t *testing.T) {
+	s := newStored(t)
+	ctx := context.Background()
+	key := types.NamespacedName{Namespace: sandboxNS, Name: "solo"}
+	rb := &rbacv1.RoleBinding{}
+	// "editor" may be bound by the controller, so the second pass can update the binding.
+	s.must(t, s.e.kube.Get(ctx, key, rb))
+	rb.RoleRef.Name = "editor"
+	s.must(t, s.e.kube.Update(ctx, rb))
+	s.must(t, s.update(t))
+	s.revokeAll(t, s.cr)
+	added := false
+	s.onBinding = func(o client.Object) error {
+		if o.GetName() == "solo" && !added {
+			added = true
+			rb := &rbacv1.RoleBinding{}
+			s.must(t, s.e.kube.Get(ctx, key, rb))
+			rb.Subjects = append(rb.Subjects, rbacv1.Subject{Kind: rbacv1.UserKind, Name: "later"})
+			s.must(t, s.e.kube.Update(ctx, rb))
+		}
+		return nil
+	}
+	if err := s.update(t); err == nil || !added {
+		t.Fatalf("the first pass did not meet the change: %v", err)
+	}
+	if got := s.steps(t, "solo"); !slices.Equal(got, []string{"failed/failure/"}) {
+		t.Errorf("after the conflict: steps %v", got)
+	}
+	s.must(t, s.update(t))
+	s.must(t, s.e.kube.Get(ctx, key, rb))
+	if len(rb.Subjects) != 1 || rb.Subjects[0].Name != "later" {
+		t.Errorf("subjects after the second pass: %+v", rb.Subjects)
+	}
+	obj := s.object(t)
+	if _, _, _, announced := count(&obj.Spec); announced != 0 {
+		t.Errorf("%d steps have no outcome", announced)
+	}
+	if got := s.steps(t, "solo"); !slices.Equal(got, []string{"failed/failure/", "revoked/success/", "decided/success/"}) {
+		t.Errorf("steps %v", got)
+	}
+}

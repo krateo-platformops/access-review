@@ -446,9 +446,10 @@ func (e *external) deleteBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 	defer sp.End()
 
 	ref := refOf(b, b.obj.GetResourceVersion())
-	// Only the binding that was read: another one may have its name by now.
-	uid := b.obj.GetUID()
-	err := e.kube.Delete(ctx, b.obj, client.Preconditions{UID: &uid})
+	// Only the binding as it was read: by now another one may have its name, or it may have another subject. The apiserver
+	// then answers with a conflict, and the next pass reads the binding again.
+	uid, version := b.obj.GetUID(), b.obj.GetResourceVersion()
+	err := e.kube.Delete(ctx, b.obj, client.Preconditions{UID: &uid, ResourceVersion: &version})
 	if apierrors.IsNotFound(err) {
 		for _, g := range b.grants {
 			e.notChanged(ctx, cr, ref, g, verbDelete)

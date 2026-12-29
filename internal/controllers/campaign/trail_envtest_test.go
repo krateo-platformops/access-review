@@ -238,6 +238,69 @@ func heaviestReview(t *testing.T, percent int, closes bool) {
 	t.Logf("MEASURED %d records in %d requests, %d writes of the object", len(ep.got), ep.calls, storeCalls)
 }
 
+// TestDeleteNamesTheBindingThatWasRead asks a real apiserver: a binding with another subject, or another binding of the same
+// name, is not deleted, and the answer is a conflict.
+func TestDeleteNamesTheBindingThatWasRead(t *testing.T) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("KUBEBUILDER_ASSETS not set; skipping envtest integration test (run `make test-integration`)")
+	}
+	env := &envtest.Environment{}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	scheme := runtime.NewScheme()
+	if err := rbacv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kube, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	binding := func(name string) *rbacv1.RoleBinding {
+		rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacAPIGroup, Kind: "ClusterRole", Name: "view"},
+			Subjects: []rbacv1.Subject{{APIGroup: rbacAPIGroup, Kind: "User", Name: "reviewed"}}}
+		if err := kube.Create(ctx, rb); err != nil {
+			t.Fatal(err)
+		}
+		return rb
+	}
+	e := &external{kube: kube, log: logging.NewNopLogger(), rec: plumbingevent.NewNopRecorder(), tracer: noop.NewTracerProvider().Tracer("t"), now: time.Now}
+	for name, change := range map[string]func(*rbacv1.RoleBinding) error{
+		"added": func(rb *rbacv1.RoleBinding) error {
+			rb.Subjects = append(rb.Subjects, rbacv1.Subject{APIGroup: rbacAPIGroup, Kind: "User", Name: "later"})
+			return kube.Update(ctx, rb)
+		},
+		"replaced": func(rb *rbacv1.RoleBinding) error {
+			if err := kube.Delete(ctx, rb); err != nil {
+				return err
+			}
+			binding(rb.Name)
+			return nil
+		},
+		"control": func(*rbacv1.RoleBinding) error { return nil },
+	} {
+		read := binding(name)
+		if err := change(read.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		err := e.deleteBinding(ctx, &campaignv1alpha1.AccessReviewCampaign{}, &bindingRevocation{kind: kindRoleBinding, namespace: "default", name: name, obj: read}, nil)
+		after := kube.Get(ctx, client.ObjectKeyFromObject(read), &rbacv1.RoleBinding{})
+		if name == "control" {
+			if err != nil || !apierrors.IsNotFound(after) {
+				t.Errorf("control: the binding as it was read is not deleted: %v, %v", err, after)
+			}
+			continue
+		}
+		if !apierrors.IsConflict(err) || after != nil {
+			t.Errorf("%s: want a conflict and the binding still there, got %v, %v", name, err, after)
+		}
+	}
+}
+
 func mustObject(t *testing.T, e *external, name string) *campaignv1alpha1.AccessReviewAudit {
 	t.Helper()
 	o, err := e.trail.object(context.Background(), name)

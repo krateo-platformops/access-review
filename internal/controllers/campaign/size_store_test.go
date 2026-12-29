@@ -30,8 +30,8 @@ func padded(prefix string, i, n int) string {
 
 // TestLargestReviewFitsTheStore writes, to a real apiserver, a campaign and its AccessReviewAudit in the heaviest case: as
 // many grants as the size check allows, every one revoked, every change refused by the apiserver, every comment as long as
-// the definition allows, and every grant with all the steps an entry can have (records.go, prune), none sent: a failed step
-// that is sent goes, which is more than the marks on the others add. Both must be stored, complete, with room to spare.
+// the definition allows, and every grant with all the steps an entry can have (records.go, prune), once waiting and once sent.
+// Both must be stored, complete, with room to spare.
 func TestLargestReviewFitsTheStore(t *testing.T) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set; skipping envtest integration test (run `make test-integration`)")
@@ -173,5 +173,20 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 			continue
 		}
 		check("audit object, "+what, a, auditPercent, "spec", "grants")
+
+		// The same with every record sent. One write marks 256 of them, so the failed steps that are sent go while others wait;
+		// all four at once is more than the object ever holds.
+		for _, x := range entries {
+			for _, s := range x.(map[string]any)["steps"].([]any) {
+				s.(map[string]any)["delivery"] = campaignv1alpha1.AuditDeliverySent
+			}
+		}
+		a = newObject("AccessReviewAudit", map[string]any{"campaign": map[string]any{"uid": uid}, "grants": entries})
+		a.SetFinalizers([]string{campaignv1alpha1.AuditFinalizer})
+		if err := kube.Create(ctx, a); err != nil {
+			t.Errorf("audit object with every record sent, %s: the store refuses it: %.200v", what, err)
+			continue
+		}
+		check("audit object with every record sent, "+what, a, auditPercent, "spec", "grants")
 	}
 }
