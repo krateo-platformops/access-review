@@ -40,6 +40,8 @@ type note struct {
 	step      campaignv1alpha1.AuditStep
 	// drop takes the step away instead, if it has no outcome: what it announced was not done.
 	drop bool
+	// stored: the step comes from an entry, not from this pass.
+	stored bool
 	// span is where the step was made.
 	span trace.SpanContext
 }
@@ -55,6 +57,9 @@ func (e *external) configMapNote(ctx context.Context, _ *campaignv1alpha1.Access
 }
 
 func (e *external) grantNote(ctx context.Context, b bindingRef, g report.GrantRecord, d campaignv1alpha1.AuditDecision, s campaignv1alpha1.AuditStep) note {
+	if d.By == decidedByPerson {
+		s.CampaignGeneration = 0 // the cause is the decision object, at its own generation
+	}
 	return note{step: s, grant: &campaignv1alpha1.AuditGrant{ID: g.ID, Decision: d,
 		Binding: campaignv1alpha1.AuditBinding{Kind: b.kind, Namespace: b.namespace, Name: b.name, UID: b.uid, ResourceVersion: b.resourceVersion},
 		Subject: campaignv1alpha1.AuditSubject{Kind: g.SubjectKind, Namespace: g.SubjectNamespace, Name: g.SubjectName},
@@ -213,6 +218,11 @@ func apply(spec *campaignv1alpha1.AccessReviewAuditSpec, notes []note) []note {
 				spec.Grants[i].Steps = nil
 			}
 			g := &spec.Grants[i]
+			if !n.drop && !n.stored && g.Decision != n.grant.Decision && waits(g.Steps) {
+				// The records that wait here are about another decision, and an entry has one.
+				over = append(over, n)
+				continue
+			}
 			if !n.drop {
 				g.Decision, g.Subject = n.grant.Decision, n.grant.Subject
 				// The binding a revocation acted on stays: by the close it may be gone, or be another one of the same name.
@@ -276,6 +286,13 @@ func putStep(steps *[]campaignv1alpha1.AuditStep, n note) bool {
 		}
 		return true
 	}
+	// After a finished revocation the grant was given back. What follows is not stored, which keeps the object's size bounded.
+	if r := indexOfStep(*steps, campaignv1alpha1.AuditStepRevoked); r >= 0 && (*steps)[r].Outcome != "" {
+		switch s.Step {
+		case campaignv1alpha1.AuditStepFailed, campaignv1alpha1.AuditStepRefused, campaignv1alpha1.AuditStepDenied:
+			return false
+		}
+	}
 	// The apiserver's answer that nothing was changed ends what was announced; a missing answer, or an error of the
 	// server itself, does not say so.
 	answered := s.Step == campaignv1alpha1.AuditStepRefused ||
@@ -295,6 +312,29 @@ func putStep(steps *[]campaignv1alpha1.AuditStep, n note) bool {
 	return true
 }
 
+// prune removes the failed attempts whose record is sent, where another step says how it went on. With that, and with what
+// putStep does not take, an entry has at most four steps: failed, refused, then revoked or denied, and decided.
+func prune(spec *campaignv1alpha1.AccessReviewAuditSpec) {
+	for i := range spec.Grants {
+		steps := &spec.Grants[i].Steps
+		at := indexOfStep(*steps, campaignv1alpha1.AuditStepFailed)
+		if at < 0 || (*steps)[at].Delivery == "" || len(*steps) == 1 {
+			continue
+		}
+		*steps = append((*steps)[:at], (*steps)[at+1:]...)
+	}
+}
+
+// waits says that a finished step is there whose record is not sent.
+func waits(steps []campaignv1alpha1.AuditStep) bool {
+	for _, s := range steps {
+		if s.Outcome != "" && s.Delivery == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func indexOfStep(steps []campaignv1alpha1.AuditStep, name string) int {
 	for i := range steps {
 		if steps[i].Step == name {
@@ -311,7 +351,7 @@ func merge(stored, memory *campaignv1alpha1.AccessReviewAuditSpec) *campaignv1al
 	}
 	out := stored.DeepCopy()
 	var notes []note
-	eachStep(memory, func(n note, _ string) { notes = append(notes, n) })
+	eachStep(memory, func(n note, _ string) { n.stored = true; notes = append(notes, n) })
 	for _, n := range apply(out, notes) {
 		// The step is in both. The same one: a delivery known in memory counts. Another one: the stored one stays.
 		eachStepIn(out, n, func(s *campaignv1alpha1.AuditStep) {

@@ -829,3 +829,95 @@ func TestMergeKeepsBoth(t *testing.T) {
 		t.Error("a sent record waits again")
 	}
 }
+
+// An entry has at most four steps, whatever happens to its grant, so the size of the object is bounded.
+func TestStepsOfAGrantAreBounded(t *testing.T) {
+	const failed, refused, denied, decided, revoked = campaignv1alpha1.AuditStepFailed, campaignv1alpha1.AuditStepRefused,
+		campaignv1alpha1.AuditStepDenied, campaignv1alpha1.AuditStepDecided, campaignv1alpha1.AuditStepRevoked
+	outcome := map[string]string{failed: audit.OutcomeFailure, refused: audit.OutcomeFailure, denied: audit.OutcomeDenied,
+		decided: audit.OutcomeSuccess, revoked: audit.OutcomeSuccess}
+	code := map[string]int32{failed: 500, refused: 403}
+	attempts := []string{failed, refused, revoked}
+	most := 0
+	// Every order of four attempts, then the close, with every record waiting and with every record sent at once.
+	for _, sent := range []bool{false, true} {
+		for i := range 3 * 3 * 3 * 3 {
+			order := []string{attempts[i%3], attempts[i/3%3], attempts[i/9%3], attempts[i/27%3], denied, decided}
+			spec := &campaignv1alpha1.AccessReviewAuditSpec{}
+			for k, name := range order {
+				apply(spec, []note{{grant: &campaignv1alpha1.AuditGrant{ID: "g"}, step: campaignv1alpha1.AuditStep{Step: name,
+					Outcome: outcome[name], StatusCode: code[name], Time: metav1.NewMicroTime(time.Unix(int64(k), 0))}}})
+				if sent {
+					for j := range spec.Grants[0].Steps {
+						spec.Grants[0].Steps[j].Delivery = campaignv1alpha1.AuditDeliverySent
+					}
+				}
+				prune(spec)
+			}
+			n := len(spec.Grants[0].Steps)
+			most = max(most, n)
+			if n > 4 || (sent && n > 3) {
+				t.Fatalf("%v (sent %v): %d steps: %v", order, sent, n, spec.Grants[0].Steps)
+			}
+		}
+	}
+	if most != 4 {
+		t.Errorf("control: at most %d steps", most)
+	}
+}
+
+// The record of a revocation that waits keeps its own decision when the grant gets another one.
+func TestWaitingRecordKeepsItsDecision(t *testing.T) {
+	n := func(uid, step string) note {
+		return note{grant: &campaignv1alpha1.AuditGrant{ID: "g", Decision: campaignv1alpha1.AuditDecision{By: decidedByPerson, UID: uid}},
+			step: campaignv1alpha1.AuditStep{Step: step, Outcome: audit.OutcomeSuccess}}
+	}
+	spec := &campaignv1alpha1.AccessReviewAuditSpec{}
+	apply(spec, []note{n("first", campaignv1alpha1.AuditStepRevoked)})
+	over := apply(spec, []note{n("second", campaignv1alpha1.AuditStepDecided)})
+	if len(over) != 1 || spec.Grants[0].Decision.UID != "first" || len(spec.Grants[0].Steps) != 1 {
+		t.Errorf("not taken: %d, stored: %+v", len(over), spec.Grants[0])
+	}
+	spec.Grants[0].Steps[0].Delivery = campaignv1alpha1.AuditDeliverySent
+	if over = apply(spec, []note{n("second", campaignv1alpha1.AuditStepDecided)}); len(over) != 0 || spec.Grants[0].Decision.UID != "second" {
+		t.Errorf("after the record is sent: not taken: %d, stored: %+v", len(over), spec.Grants[0])
+	}
+}
+
+// Whether an announced revocation was made is read from the apiserver: a cache that is behind must not decide it.
+func TestAnnouncedStepIsNotSettledFromTheCache(t *testing.T) {
+	s := newStored(t)
+	s.must(t, s.update(t))
+	s.revokeAll(t, s.cr)
+	ended := false
+	s.onBinding = func(client.Object) error { ended = true; return errors.New("the process ended") }
+	s.storeErr = func() error {
+		if ended {
+			return errors.New("the process ended")
+		}
+		return nil
+	}
+	_ = s.update(t)
+	if got := s.steps(t, "solo"); !slices.Equal(got, []string{"revoked//"}) {
+		t.Fatalf("control: stored before the end: %v", got)
+	}
+	s.onBinding, s.storeErr = nil, nil
+	s.restart(t, true)
+	// The next controller's cache does not have the binding; the apiserver does.
+	s.e.kube = interceptor.NewClient(s.e.kube.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, k client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+			if _, ok := o.(*rbacv1.RoleBinding); ok && k.Name == "solo" {
+				return apierrors.NewNotFound(schema.GroupResource{Group: rbacGroup, Resource: "rolebindings"}, k.Name)
+			}
+			return c.Get(ctx, k, o, opts...)
+		},
+	})
+	s.must(t, s.update(t))
+	s.must(t, s.e.trail.round(context.Background()))
+	if n := s.has(bodyRevokeUnknown, "solo"); n != 0 {
+		t.Errorf("%d records say unknown about a binding that is still there", n)
+	}
+	if n := s.has(bodyGrantRevoked, "team"); n != 1 {
+		t.Errorf("control: %d records of another revocation, want 1", n)
+	}
+}

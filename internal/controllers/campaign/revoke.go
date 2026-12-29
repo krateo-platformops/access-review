@@ -135,8 +135,6 @@ type revocationPlan struct {
 	// alreadyApplied counts the revoked grants found already in effect (the
 	// binding or the subject gone): nothing to write, so nothing to record.
 	alreadyApplied int
-	// gone: ids of the revoked grants whose subject was found no longer in the binding.
-	gone map[string]bool
 }
 
 // pending counts the revocations the controller will apply.
@@ -254,7 +252,7 @@ func (e *external) planRevocations(ctx context.Context, cr *campaignv1alpha1.Acc
 	}
 	sort.Strings(keys)
 
-	plan := &revocationPlan{gone: map[string]bool{}}
+	plan := &revocationPlan{}
 	for _, k := range keys {
 		gs := byBinding[k]
 		subjects, obj, err := e.getBindingSubjects(ctx, gs[0])
@@ -269,9 +267,6 @@ func (e *external) planRevocations(ctx context.Context, cr *campaignv1alpha1.Acc
 		}
 		if obj == nil {
 			plan.alreadyApplied += notAppliedByUs(cr, gs)
-			for _, g := range gs {
-				plan.gone[g.ID] = true
-			}
 			continue // binding already gone
 		}
 
@@ -300,11 +295,7 @@ func (e *external) planRevocations(ctx context.Context, cr *campaignv1alpha1.Acc
 				b.remaining = append(b.remaining, s)
 			}
 		}
-		applied := without(gs, b.grants)
-		plan.alreadyApplied += notAppliedByUs(cr, applied)
-		for _, g := range applied {
-			plan.gone[g.ID] = true
-		}
+		plan.alreadyApplied += notAppliedByUs(cr, without(gs, b.grants))
 		if len(b.grants) == 0 {
 			continue // subjects already removed
 		}

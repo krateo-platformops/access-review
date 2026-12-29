@@ -115,7 +115,10 @@ what is waiting and lets everything go, within about five minutes even if the de
 uninstall it.
 
 **Only as the last resort, when the controller is gone for good** and cannot be installed again, take its finalizers away by
-hand. The records that are still waiting are then lost.
+hand. The records that are still waiting are then lost. The admission rule has to be off first: while it is in force nobody
+but the controller can release an `AccessReviewAudit`, also when the controller is not running. `helm uninstall access-review`
+takes the rule away; if the chart stays installed, a platform administrator sets `admission.enabled: false`, which switches off
+the rule for decisions as well.
 
 <!-- by-hand -->
 ```sh
@@ -282,7 +285,8 @@ to one minute; the log says at most once every ten minutes that records are wait
 - **Unknown.** When the controller ended between a change and its answer, and the subject is no longer in the binding, the
   record says `krateo.audit.outcome` `unknown`.
 - **More than one attempt.** The first failed attempt at a revocation is stored; when it has been sent, the next one takes its
-  place. Attempts in between, and a grant that is given back and revoked again, go out at once and are not stored.
+  place. Attempts in between, and whatever follows when a revoked grant is given back, go out at once and are not stored; one that is
+  not accepted is counted and logged as lost.
 - **A refused record.** A record the endpoint refuses for its content (400, 413, 422 or a partial success) is not sent again,
   and holds up no other. It is counted in `krateo_audit_records_lost_total{reason}` and logged.
 - **The store does not take the step.** The change waits and is tried again, but removing access does not wait forever: two

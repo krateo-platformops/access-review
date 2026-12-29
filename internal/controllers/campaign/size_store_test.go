@@ -30,7 +30,8 @@ func padded(prefix string, i, n int) string {
 
 // TestLargestReviewFitsTheStore writes, to a real apiserver, a campaign and its AccessReviewAudit in the heaviest case: as
 // many grants as the size check allows, every one revoked, every change refused by the apiserver, every comment as long as
-// the definition allows, and no record sent. Both must be stored, complete, with room to spare.
+// the definition allows, and every grant with all the steps an entry can have (records.go, prune), none sent: a failed step
+// that is sent goes, which is more than the marks on the others add. Both must be stored, complete, with room to spare.
 func TestLargestReviewFitsTheStore(t *testing.T) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set; skipping envtest integration test (run `make test-integration`)")
@@ -108,7 +109,7 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 			t.Errorf("%s: %v is not stored as it was sent (%d of %d bytes)", what, field, len(b), len(a))
 		}
 		all, _ := json.Marshal(got.Object)
-		t.Logf("MEASURED %s: %d bytes = %d%% of the limit", what, len(all), len(all)*100/limit)
+		t.Logf("MEASURED %s: %d bytes = %.1f%% of the limit", what, len(all), float64(len(all))*100/float64(limit))
 		if len(all)*100 > limit*percent {
 			t.Errorf("%s: %d%% of the store's limit, want at most %d%%", what, len(all)*100/limit, percent)
 		}
@@ -141,7 +142,7 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 				"reason": fmt.Sprintf("the apiserver refused to update %s %s/%s: %s Remove the subject from the binding by hand, or grant the controller bind on %s %q.", g.BindingKind, g.Namespace, g.Name, answer, g.RoleRef.Kind, g.RoleRef.Name)})
 			decisions = append(decisions, map[string]any{"grantID": g.ID, "decision": "Revoke", "reviewedBy": g.Reviewer, "reviewedAt": "2030-01-05T10:00:00Z", "comment": strings.Repeat("c", 256)})
 			step := func(name, outcome string, code int64) map[string]any {
-				s := map[string]any{"step": name, "time": at, "verb": "update", "outcome": outcome, "campaignGeneration": int64(100)}
+				s := map[string]any{"step": name, "time": at, "verb": "update", "outcome": outcome}
 				if code != 0 {
 					s["statusCode"] = code
 				}
@@ -153,7 +154,7 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 				"subject":  map[string]any{"kind": g.SubjectKind, "name": g.SubjectName},
 				"decision": map[string]any{"value": "revoke", "by": "person", "person": g.Reviewer, "name": campaignName + "-" + g.ID, "uid": uid, "generation": int64(1)},
 				"preview":  false,
-				"steps":    []any{step("failed", "failure", 500), step("refused", "failure", 403), step("decided", "success", 0)},
+				"steps":    []any{step("failed", "failure", 500), step("refused", "failure", 403), step("revoked", "success", 0), step("decided", "success", 0)},
 			})
 		}
 		what := fmt.Sprintf("names of %d, %d grants", length, len(grants))

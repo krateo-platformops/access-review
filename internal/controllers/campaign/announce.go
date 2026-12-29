@@ -51,7 +51,10 @@ func (e *external) flush(ctx context.Context, cr *campaignv1alpha1.AccessReviewC
 		e.log.Info("Audit steps are kept in memory until they can be stored", "steps", len(notes), "error", err.Error())
 	}
 	for _, n := range over {
-		if s := n.step.Step; s == campaignv1alpha1.AuditStepRevoked || s == campaignv1alpha1.AuditStepFailed {
+		switch n.step.Step {
+		case campaignv1alpha1.AuditStepCreated, campaignv1alpha1.AuditStepKept:
+			// The same step, found again.
+		default:
 			e.trail.courier.Again(n.span, n.event(c))
 		}
 	}
@@ -98,12 +101,14 @@ func (e *external) announceRevocations(ctx context.Context, cr *campaignv1alpha1
 			}
 		}
 	}
+	c := auditCampaignOf(cr)
+	planned := map[string]bool{}
+	for _, n := range notes {
+		planned[n.grant.ID] = true
+	}
+	there := e.readAnnounced(ctx, c, planned)
 	settle := func(spec *campaignv1alpha1.AccessReviewAuditSpec) {
 		e.carried = map[string]bool{}
-		planned := map[string]bool{}
-		for _, n := range notes {
-			planned[n.grant.ID] = true
-		}
 		for i := range spec.Grants {
 			g := &spec.Grants[i]
 			at := indexOfStep(g.Steps, campaignv1alpha1.AuditStepRevoked)
@@ -113,13 +118,11 @@ func (e *external) announceRevocations(ctx context.Context, cr *campaignv1alpha1
 			switch {
 			case planned[g.ID]:
 				e.carried[g.ID] = true
-			case plan.gone[g.ID]:
-				g.Steps[at].Outcome = audit.OutcomeUnknown
-			case !contains(plan.unread, g.ID):
-				// Not wanted any more, or left to a person.
-				still, err := e.trail.stillGranted(ctx, g)
+			default:
+				// Gone, not wanted any more, or left to a person. The plan was made from the cache.
+				still, read := there[g.ID]
 				switch {
-				case err != nil: // the next pass looks again
+				case !read: // the next pass looks again
 				case still:
 					g.Steps = append(g.Steps[:at], g.Steps[at+1:]...)
 				default:
@@ -128,7 +131,6 @@ func (e *external) announceRevocations(ctx context.Context, cr *campaignv1alpha1
 			}
 		}
 	}
-	c := auditCampaignOf(cr)
 	if len(notes) == 0 {
 		spec, _, err := e.trail.known(ctx, c)
 		if err != nil {
@@ -150,6 +152,35 @@ func (e *external) announceRevocations(ctx context.Context, cr *campaignv1alpha1
 		return fmt.Errorf("the revocations wait until their audit steps can be stored: %w", err)
 	}
 	return nil
+}
+
+// readsPerPass bounds the reads of one pass; the next pass goes on.
+const readsPerPass = 200
+
+// readAnnounced reads, not from the cache, the bindings of announced revocations that are not planned now: whether the
+// subject is still in the very binding, by grant id. One that could not be read is not in the answer.
+func (e *external) readAnnounced(ctx context.Context, c campaignv1alpha1.AuditCampaign, planned map[string]bool) map[string]bool {
+	there := map[string]bool{}
+	spec, _, err := e.trail.known(ctx, c)
+	if err != nil {
+		return there
+	}
+	reads := 0
+	for i := range spec.Grants {
+		g := &spec.Grants[i]
+		at := indexOfStep(g.Steps, campaignv1alpha1.AuditStepRevoked)
+		if at < 0 || g.Steps[at].Outcome != "" || planned[g.ID] || reads == readsPerPass {
+			continue
+		}
+		reads++
+		still, err := e.trail.stillGranted(ctx, g)
+		if err != nil {
+			e.log.Info("An announced revocation cannot be settled yet", "error", err.Error())
+			continue
+		}
+		there[g.ID] = still
+	}
+	return there
 }
 
 // notChanged takes back the step of a revocation that found nothing to change. When an earlier run announced it, that run

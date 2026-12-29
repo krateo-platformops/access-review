@@ -235,6 +235,7 @@ func (t *trail) store(ctx context.Context, s *trailState, c campaignv1alpha1.Aud
 			Spec: *merge(&campaignv1alpha1.AccessReviewAuditSpec{Campaign: c}, s.memory),
 		}
 		fn(&obj.Spec)
+		prune(&obj.Spec)
 		if len(obj.Spec.ConfigMaps)+len(obj.Spec.Grants) == 0 {
 			return nil
 		}
@@ -246,6 +247,7 @@ func (t *trail) store(ctx context.Context, s *trailState, c campaignv1alpha1.Aud
 	next := obj.DeepCopy()
 	next.Spec = *merge(&obj.Spec, s.memory).DeepCopy()
 	fn(&next.Spec)
+	prune(&next.Spec)
 	if equality.Semantic.DeepEqual(obj.Spec, next.Spec) {
 		return nil
 	}
