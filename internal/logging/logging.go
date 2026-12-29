@@ -60,9 +60,9 @@ const (
 	ServiceName = "krateo-access-review"
 )
 
-// ShutdownFunc flushes and stops the log pipeline. Always non-nil so the
-// caller can `defer shutdown(ctx)` unconditionally; it is a no-op when the
-// pipeline was not enabled.
+// ShutdownFunc sends the records still waiting and stops the log pipeline, for
+// as long as its context allows. It returns an *Unsent when records are left.
+// Always non-nil; it is a no-op when the pipeline was not enabled.
 type ShutdownFunc func(context.Context) error
 
 // logsEnabled resolves the logs gate from the canonical contract:
@@ -112,11 +112,13 @@ func Setup(ctx context.Context, build string, onFail FailureFunc) (*sdklog.Logge
 		res = resource.Default()
 	}
 
+	d := &delivery{}
 	lp := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(&reportingExporter{Exporter: exp, onFail: onFail})),
+		sdklog.WithProcessor(countingProcessor{d}),
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(&reportingExporter{Exporter: exp, onFail: onFail, delivery: d})),
 	)
-	return lp, lp.Shutdown, nil
+	return lp, d.shutdown(lp.Shutdown), nil
 }
 
 // logsEndpointURL is the URL the log exporter posts to, and whether one is

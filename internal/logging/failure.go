@@ -58,14 +58,17 @@ func (r *Reported) Unwrap() error { return r.Err }
 // (about a minute) are used up, so a failure here means the batch is dropped.
 type reportingExporter struct {
 	sdklog.Exporter
-	onFail FailureFunc
+	onFail   FailureFunc
+	delivery *delivery
 }
 
 func (e *reportingExporter) Export(ctx context.Context, records []sdklog.Record) error {
 	err := e.Exporter.Export(ctx, records)
 	if err == nil {
+		e.delivery.accepted.Add(int64(len(records)))
 		return nil
 	}
+	e.delivery.lost.Add(int64(len(records)))
 	if e.onFail != nil {
 		e.onFail(len(records), Classify(err))
 	}

@@ -73,6 +73,13 @@ jobs:
         run: |
           kind create cluster --name report-form --kubeconfig "$RUNNER_TEMP/kind-report.kubeconfig"
           KUBECONFIG="$RUNNER_TEMP/kind-report.kubeconfig" hack/e2e-report-form.sh
+      - name: every way the controller stops sends the audit records still waiting (kind, the image of this commit)
+        # Built and loaded here, never pushed. make names the image as the chart does.
+        run: |
+          make image VERSION=0.0.0-ci
+          kind create cluster --name stop --kubeconfig "$RUNNER_TEMP/kind-stop.kubeconfig"
+          kind load docker-image "$(make -s print-image VERSION=0.0.0-ci)" --name stop
+          KUBECONFIG="$RUNNER_TEMP/kind-stop.kubeconfig" hack/e2e-stop.sh 0.0.0-ci
       - name: closed values schemas accept the install-time global
         # Helm and chart-inspector inject `global` at install, which no offline render sees:
         # access-review 0.1.7 passed every check above and could not be installed.
