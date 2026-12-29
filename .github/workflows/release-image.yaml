@@ -44,11 +44,29 @@ jobs:
             echo "VERSION=0.0.0-dev" >> "$GITHUB_ENV"
           fi
 
-      - name: Build and push
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          provenance: false
+
+      - name: Verify the binary carries the version
+        # Before the push: every audit record names this version, so an image without it is not published.
+        run: |
+          set -euo pipefail
+          got=$(docker run --rm "${IMAGE}:${VERSION}" --version)
+          [ "$got" = "$VERSION" ] || { echo "::error::the binary says version '$got', want '$VERSION'"; exit 1; }
+          echo "version $got"
+
+      - name: Push
         uses: docker/build-push-action@v7
         with:
           context: .
           push: true
+          build-args: VERSION=${{ env.VERSION }}
           tags: ${{ env.IMAGE }}:${{ env.VERSION }}
           provenance: false
 

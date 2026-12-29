@@ -101,6 +101,18 @@ owns with `scope.labelSelector` (e.g. capability-derived bindings); the
 integration test does the same. The fake-client unit test cannot surface this
 because it starts from an empty cluster.
 
+## 3b. Stopping — the chart of this source tree on kind
+`hack/e2e-stop.sh <version>` installs the chart with an image built from this source and a collector, and makes the
+exporter hold its records for an hour, so that only the stop can send them:
+
+- the lease is taken over: the controller ends with exit code 1 and the record is at the collector;
+- the pod is deleted: the record is at the collector;
+- the pod is deleted while the endpoint accepts connections and never answers: the pod ends by itself inside its grace
+  period, and its log says how many records were not accepted;
+- `--version` and the records' `service.version` are the version of the build.
+
+`main_test.go` keeps `os.Exit` to one place, and the manager's and the flush's limits inside the pod's grace period.
+
 ## 4. End-to-end — the published release on kind
 `hack/e2e-kind.sh <chart-version>` installs the **published** chart
 (`oci://ghcr.io/krateo-platformops/charts/access-review`) and image on a

@@ -16,6 +16,8 @@ spec:
         {{- include "access-review.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "access-review.serviceAccountName" . }}
+      # The controller stops within 25 seconds: 15 for what is running, 10 to send the audit records still waiting.
+      terminationGracePeriodSeconds: 30
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:

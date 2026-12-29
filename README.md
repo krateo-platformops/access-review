@@ -234,8 +234,14 @@ separate switch, `otel.tracing` (default `false`). An installation that already 
 renders `OTEL_AUDIT_LOGS_ENABLED=false`, which wins over `OTEL_ENABLED=true` in `extraEnv`; that master switch
 also switches traces on, so `otel.tracing` is not rendered as "false". The chart's `HOST_IP` is placed before
 `extraEnv`, and its endpoint after it, so an `extraEnv` entry with only `HOST_IP`, or only an endpoint that uses
-`$(HOST_IP)`, works. Without a collector the controller works as before. The exporter retries for about a
-minute; a batch it then gives up on is lost. Each lost record is counted in
+`$(HOST_IP)`, works. Every record names the controller's version as `service.version` (also `--version`).
+
+**Delivery.** Records wait in memory and are sent in batches, about once a second; the controller's work never waits
+for them. An answer 429, 502, 503 or 504 is retried for up to 30 seconds. Any other failure, a refused connection
+included, is not retried, and a batch that was not accepted is not sent again. When the controller stops, on request or
+because it lost its lease, it sends what is still waiting, for at most 10 seconds, and logs how many records were not
+accepted. So run a collector that is reachable all the time, and alert on the counter below. A review does not depend on
+its records: the snapshot and the report ConfigMaps hold what was reviewed and decided. Each lost record is counted in
 `krateo_audit_records_lost_total{reason}` (`connection_refused`, `timeout`, `name_not_resolved`, `http_<status>`,
 `temporary_status`, `other`; records dropped by a full queue before an export are not counted), and the log says
 once every ten minutes that records were lost, with the reason and the number since the last notice (never the

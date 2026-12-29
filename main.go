@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/krateo-platformops/plumbing/env"
+	"github.com/krateo-platformops/plumbing/ptr"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/ratelimiter"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -36,11 +38,25 @@ const (
 	envVarPrefix = "ACCESS_REVIEW"
 )
 
-// build is the service.version reported on OTLP audit records/spans. Set via
-// -ldflags "-X main.build=...".
+// build is the version: --version prints it, and it is the service.version of
+// every audit record and span. The Dockerfile sets it from its VERSION argument
+// (-ldflags "-X main.build=..."); "dev" is a build without one.
 var build = "dev"
 
-func main() {
+// The time the controller has to stop, inside the pod's grace period (the chart's terminationGracePeriodSeconds): first
+// the manager waits for what is running, then the OTel pipelines send what they still hold.
+const (
+	managerStopLimit = 15 * time.Second
+	flushLimit       = 10 * time.Second
+)
+
+// main holds the only os.Exit of the program: it would skip the deferred calls of any function that made it.
+func main() { os.Exit(run()) }
+
+// run is the whole program; its result is the exit code. Every way out is a return, so what is waiting in the OTel
+// pipelines is sent before the program ends, also when the manager ends with an error (a lost lease, for one).
+func run() int {
+	version := flag.Bool("version", false, "Print the version and exit.")
 	debug := flag.Bool("debug", env.Bool(fmt.Sprintf("%s_DEBUG", envVarPrefix), false), "Run with debug logging.")
 	syncPeriod := flag.Duration("sync", env.Duration(fmt.Sprintf("%s_SYNC_PERIOD", envVarPrefix), time.Hour), "Controller manager sync period such as 300ms, 1.5h, or 2h45m")
 	pollInterval := flag.Duration("poll", env.Duration(fmt.Sprintf("%s_POLL_INTERVAL", envVarPrefix), 2*time.Minute), "Poll interval controls how often an individual campaign is checked: reviewer decisions are applied and deadlines evaluated within this interval.")
@@ -54,6 +70,11 @@ func main() {
 
 	flag.Parse()
 
+	if *version {
+		fmt.Println(build)
+		return 0
+	}
+
 	logLevel := slog.LevelInfo
 	if *debug {
 		logLevel = slog.LevelDebug
@@ -65,7 +86,8 @@ func main() {
 	logrlog := logr.FromSlogHandler(slog.New(lh).Handler())
 	log := logging.NewLogrLogger(logrlog)
 
-	log.WithValues("sync-period", syncPeriod.String()).
+	log.WithValues("version", build).
+		WithValues("sync-period", syncPeriod.String()).
 		WithValues("poll-interval", pollInterval.String()).
 		WithValues("max-reconcile-rate", *maxReconcileRate).
 		WithValues("leader-election", *leaderElection).
@@ -79,7 +101,7 @@ func main() {
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
 		log.Error(err, "Cannot get API server rest config, trying in-cluster config")
-		os.Exit(1)
+		return 1
 	}
 
 	ctrl.SetLogger(logrlog)
@@ -93,10 +115,11 @@ func main() {
 		Metrics: metricsserver.Options{
 			BindAddress: ":8080",
 		},
+		GracefulShutdownTimeout: ptr.To(managerStopLimit),
 	})
 	if err != nil {
 		log.Error(err, "Cannot create controller manager")
-		os.Exit(1)
+		return 1
 	}
 
 	o := controller.Options{
@@ -113,32 +136,36 @@ func main() {
 	// the audit Emitter is nil (its Emit is a no-op).
 	otelCtx := context.Background()
 
+	// Ended on every way out, the audit records first: they share one time limit.
+	pipelines := []pipeline{{name: "audit records"}, {name: "audit metrics"}, {name: "traces"}}
+	defer func() { endPipelines(log, flushLimit, pipelines) }()
+
 	traceShutdown, err := tracing.Setup(otelCtx, build)
 	if err != nil {
 		log.Error(err, "Cannot setup OTel trace pipeline")
-		os.Exit(1)
+		return 1
 	}
-	defer func() { _ = traceShutdown(context.Background()) }()
+	pipelines[2].end = traceShutdown
 
 	// The audit counters (excluded writes, incomplete records, unattached
 	// recorded markers) are served with the controller metrics on :8080.
 	mp, err := auditing.MeterProvider(metrics.Registry)
 	if err != nil {
 		log.Error(err, "Cannot setup the audit metrics")
-		os.Exit(1)
+		return 1
 	}
-	defer func() { _ = mp.Shutdown(context.Background()) }()
+	pipelines[1].end = mp.Shutdown
 
 	excluded, err := auditing.NewExcluded(mp)
 	if err != nil {
 		log.Error(err, "Cannot setup the audit metrics")
-		os.Exit(1)
+		return 1
 	}
 
 	lost, err := auditing.NewLost(mp)
 	if err != nil {
 		log.Error(err, "Cannot setup the audit metrics")
-		os.Exit(1)
+		return 1
 	}
 
 	lp, logShutdown, err := otellogging.Setup(otelCtx, build, otellogging.NewReporter(
@@ -146,9 +173,9 @@ func main() {
 		func(n int, why otellogging.Failure) { lost.Add(context.Background(), why.Code, n) }))
 	if err != nil {
 		log.Error(err, "Cannot setup OTel logs pipeline")
-		os.Exit(1)
+		return 1
 	}
-	defer func() { _ = logShutdown(context.Background()) }()
+	pipelines[0].end = logShutdown
 
 	// Schema v1, writer class controller: every record names this
 	// controller's ServiceAccount (downward API) as its actor.
@@ -165,7 +192,7 @@ func main() {
 
 	if err := apis.AddToScheme(mgr.GetScheme()); err != nil {
 		log.Error(err, "Cannot add APIs to scheme")
-		os.Exit(1)
+		return 1
 	}
 	if err := controllers.Setup(mgr, option.SetupOptions{
 		Controller: option.ControllerOptions{
@@ -178,11 +205,38 @@ func main() {
 		RebindableRoles:        splitList(*rebindableRoles),
 	}); err != nil {
 		log.Error(err, "Cannot setup controllers")
-		os.Exit(1)
+		return 1
 	}
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
-		log.Error(err, "Cannot start controller manager")
-		os.Exit(1)
+		log.Error(err, "Controller manager ended with an error")
+		return 1
+	}
+	return 0
+}
+
+// pipeline is one OTel pipeline to end; end is nil when it was never set up.
+type pipeline struct {
+	name string
+	end  func(context.Context) error
+}
+
+// endPipelines ends the pipelines in the order given, all of them within limit, and says what could not be sent.
+func endPipelines(log logging.Logger, limit time.Duration, pipelines []pipeline) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	for _, p := range pipelines {
+		if p.end == nil {
+			continue
+		}
+		err := p.end(ctx)
+		var unsent *otellogging.Unsent
+		switch {
+		case errors.As(err, &unsent):
+			log.Warn(unsent.Error(), "records", unsent.Records)
+		case err != nil:
+			// The reason only: the error's text can carry the endpoint and its answer.
+			log.Warn("the "+p.name+" pipeline did not end cleanly", "reason", otellogging.Classify(err).Text)
+		}
 	}
 }
 

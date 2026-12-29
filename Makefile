@@ -59,7 +59,11 @@ check-schema-global: ## every closed values.schema.json declares an open `global
 
 .PHONY: image
 image: ## build the container image
-	docker build -t $(REPO):$(VERSION) .
+	docker build --build-arg VERSION=$(VERSION) -t $(REPO):$(VERSION) .
+
+.PHONY: print-image
+print-image: ## print the name of the image that `make image` builds
+	@echo $(REPO):$(VERSION)
 
 .PHONY: run
 run: ## run the controller locally against the current kubeconfig
