@@ -196,6 +196,13 @@ d = read("carol", decs=[decision("g1", "mallory")])
 check([r["grantId"] for r in d["pending"]] == ["g1", "g2"] and d["decidedRows"] == [], "a decision by someone other than the assigned reviewer is not shown as decided")
 d = read("carol", decs=[decision("g1", "carol", camp="other")])
 check(d["decidedRows"] == [], "another campaign's decision is not this campaign's")
+# Times are whole seconds: the campaign of `decision` (2026-06-01T00:00:00Z) at the same second, and one second later.
+def created(at):
+    c = campaign("InReview"); c["metadata"]["creationTimestamp"] = at; return c
+d = read("carol", decs=[decision("g1", "carol")], camp=created("2026-06-01T00:00:00Z"))
+check([r["grantId"] for r in d["decidedRows"]] == ["g1"], "a decision created in the same second as the review is shown as decided")
+d = read("carol", decs=[decision("g1", "carol")], camp=created("2026-06-01T00:00:01Z"))
+check([r["grantId"] for r in d["pending"]] == ["g1", "g2"] and d["decidedRows"] == [], "a decision older than the review is not shown as decided")
 d = read("carol", legacy=[{"grantID": "g2", "decision": "Approve", "reviewedBy": "erin", "reviewedAt": "2026-06-02T00:00:00Z"}])
 check([r["grantId"] for r in d["decidedRows"]] == ["g2"], "a decision written into the campaign is shown, as the controller applies it")
 d = read("carol", phase="Closed")
