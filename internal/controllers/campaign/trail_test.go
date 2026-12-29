@@ -11,6 +11,7 @@ import (
 
 	campaignv1alpha1 "github.com/krateo-platformops/access-review/apis/campaign/v1alpha1"
 	"github.com/krateo-platformops/access-review/internal/auditing"
+	"github.com/krateo-platformops/access-review/internal/report"
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
@@ -962,5 +963,35 @@ func TestSubjectAddedBeforeTheDeleteStays(t *testing.T) {
 	}
 	if got := s.steps(t, "solo"); !slices.Equal(got, []string{"failed/failure/", "revoked/success/", "decided/success/"}) {
 		t.Errorf("steps %v", got)
+	}
+}
+
+// An announced ConfigMap is settled with the campaign's own, not with one of the same name that belongs to another review.
+func TestStepIsSettledWithItsOwnConfigMap(t *testing.T) {
+	for uid, want := range map[string]int{testCampaignUID: 1, "another-uid": 0} {
+		s := newStored(t)
+		ctx := context.Background()
+		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testStorageNS, Name: "q4-review-snapshot",
+			Annotations: map[string]string{report.CampaignUIDAnnotation: uid}}}
+		s.e.emitConfigMap(ctx, s.cr, cm, roleSnapshot, "", 0, "sum")
+		s.must(t, s.e.announce(ctx, s.cr, time.Time{}))
+		if o := s.object(t); o == nil || len(o.Spec.ConfigMaps) != 1 {
+			t.Fatalf("control: the step is not announced: %+v", o)
+		}
+		s.must(t, s.e.kube.Create(ctx, cm))
+		s.must(t, s.e.trail.resolve(ctx, auditCampaignOf(s.cr), true))
+		got := 0
+		if o := s.object(t); o != nil {
+			for _, c := range o.Spec.ConfigMaps {
+				for _, step := range c.Steps {
+					if step.Outcome == audit.OutcomeSuccess {
+						got++
+					}
+				}
+			}
+		}
+		if got != want {
+			t.Errorf("a ConfigMap of %s: %d steps recorded as done, want %d", uid, got, want)
+		}
 	}
 }

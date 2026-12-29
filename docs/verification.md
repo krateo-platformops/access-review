@@ -26,6 +26,16 @@ applied (fake client with interceptors):
 - the same on deadline expiry with `onExpiry: Revoke`;
 - the rebindable-role lists refuse a wildcard or an empty name.
 
+`internal/controllers/campaign/names_test.go` covers that a review uses only its own snapshot, report and decisions:
+
+- a review whose name belongs to another review's snapshot or report does not start, changes nothing and says why; its
+  deletion leaves those ConfigMaps alone and records nothing about them; it goes on once they are gone;
+- ConfigMaps without the campaign's uid (earlier versions) belong to it unless they are older;
+- decisions older than the campaign keep it from starting, and are listed as ignored once it has its snapshot; one of
+  the same second counts.
+
+`names_envtest_test.go` repeats it with the uids and creation times of a real apiserver.
+
 ## 2. Unit — evidence core
 `internal/report/report_test.go` covers the report primitives:
 `GrantID` is stable and collision-free across every identity field (including

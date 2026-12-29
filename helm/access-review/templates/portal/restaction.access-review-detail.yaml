@@ -6,12 +6,13 @@ that fails is reported as snapshotMissing, never as an empty list of grants.
 
 A decision is its own AccessReviewDecision object (created once, never changed), so two reviewers deciding
 at the same moment cannot overwrite one another. The page counts a decision only as the controller does: its
-reviewedBy must be the reviewer assigned to the grant (admission makes reviewedBy the requester). A
-decision from anyone else is not shown as decided. Decisions written into the campaign itself
+reviewedBy must be the reviewer assigned to the grant (admission makes reviewedBy the requester), and it must not
+be older than the campaign. Any other decision is not shown as decided. Decisions written into the campaign itself
 (spec.decisions) are shown too.
 
 BLOCKED. status.blockedReason is the controller saying why a campaign cannot go on: its review is too large for its
-report to be recorded (the snapshot is then not taken), or the finished report does not fit in a ConfigMap. It is
+report to be recorded (the snapshot is then not taken), the finished report does not fit in a ConfigMap, or its name
+belongs to the kept records of another review. It is
 passed on as it is, in `blocked`, and the page puts it first.
 
 THE REPORT. Once the campaign is Closed the controller has written an immutable evidence ConfigMap
@@ -101,6 +102,7 @@ spec:
     | ([ $g[] | { key: (.id | s), value: (.reviewer | s) } ] | from_entries) as $assigned
     | ([ (.decisions.items // [])[]
          | select((.spec.campaign | s) == ($c.metadata.name | s))
+         | select((.metadata.creationTimestamp | s) >= ($c.metadata.creationTimestamp | s))
          | (.spec.grantID | s) as $gid
          | select(($assigned | has($gid)) and (($assigned[$gid]) == "" or ($assigned[$gid]) == (.spec.reviewedBy | s)))
          | { grantID: (.spec.grantID | s), decision: (.spec.decision | s), reviewedBy: (.spec.reviewedBy | s), reviewedAt: (.metadata.creationTimestamp | s) } ]) as $objs

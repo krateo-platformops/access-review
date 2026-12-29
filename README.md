@@ -39,6 +39,24 @@ Open ──snapshot──▶ InReview ──all decided / deadline──▶ Clos
    `ExpiredRevoked`, or `ManualActionRequired` with the reason). Snapshot
    and evidence survive the deletion of the campaign CR.
 
+### A review name is used once
+
+Because the snapshot and the report outlive their campaign, its name stays taken. A review uses only its own
+snapshot, report and decisions:
+
+- Both ConfigMaps carry the uid of their campaign (annotation `accessreview.krateo.io/campaign-uid`). One written by
+  an earlier version carries none and belongs to the campaign unless it is older than it.
+- A new review whose name belongs to the kept snapshot, report or decisions of another one does not start: no
+  snapshot, no revocation, no report, and nothing of the other review is changed. `status.blockedReason` says so.
+  Start a new review with another name. The blocked one can stay, it changes nothing; when a cluster administrator
+  deletes it, the other review's records stay.
+- A decision counts only if it was created after its campaign (the same second counts). Older ones with its name keep
+  a review from starting; a review that has its snapshot goes on and lists them in `status.ignoredDecisions`. Whoever
+  applies a campaign and its decisions from one file creates the campaign first.
+- After a restore that creates the objects anew, a campaign has a new uid, so it can be blocked in the same way.
+  Start a new review with another name; the restored report stays readable in its ConfigMap. A restore of the whole
+  cluster store keeps the uids and changes nothing.
+
 See [`examples/campaign.yaml`](examples/campaign.yaml).
 
 ## Status
@@ -252,8 +270,9 @@ Kubernetes 1.30 or later) ships three `ValidatingAdmissionPolicy` objects with b
   Kubernetes uses.
 
 Admission cannot read the campaign's snapshot, so the assigned reviewer is enforced by the controller: it
-applies a decision only when `reviewedBy` is the reviewer assigned to that grant (the snapshot's `reviewer`)
-and the grant is in the snapshot, and lists every other decision it read in `status.ignoredDecisions`. The page
+applies a decision only when `reviewedBy` is the reviewer assigned to that grant (the snapshot's `reviewer`),
+the grant is in the snapshot and the decision is not older than the campaign, and lists every other decision it read
+in `status.ignoredDecisions`. The page
 offers Approve and Revoke on a grant only to its assigned reviewer, and does not show an ignored decision as
 decided. The controller reads decisions with an uncached list, because a revocation is decided on them.
 

@@ -23,6 +23,10 @@ const (
 
 	// CampaignLabel binds snapshot/evidence ConfigMaps to their campaign.
 	CampaignLabel = "accessreview.krateo.io/campaign"
+
+	// CampaignUIDAnnotation says which review a snapshot/evidence ConfigMap
+	// belongs to: the uid of its campaign. The label carries only the name.
+	CampaignUIDAnnotation = "accessreview.krateo.io/campaign-uid"
 )
 
 // Grant outcomes recorded in the evidence report.

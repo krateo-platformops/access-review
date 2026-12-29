@@ -53,6 +53,9 @@ const (
 	reasonReviewTooLarge plumbingevent.Reason = "ReviewTooLarge"
 	reasonReportTooLarge plumbingevent.Reason = "ReportTooLarge"
 
+	// The review's name belongs to the kept records of another review.
+	reasonNameUsed plumbingevent.Reason = "ReviewNameUsed"
+
 	actionSnapshotGrants plumbingevent.Action = "SnapshotGrants"
 	actionRevokeGrant    plumbingevent.Action = "RevokeGrant"
 	actionCloseCampaign  plumbingevent.Action = "CloseCampaign"
@@ -244,9 +247,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}
 	announced := e.summary(ctx, cr)
 
-	snapCM, grants, err := e.getSnapshot(ctx, cr)
+	snapCM, grants, evCM, err := e.ownRecords(ctx, cr)
+	if errors.Is(err, errNameUsed) {
+		return e.nameUsed(ctx, cr), nil
+	}
 	if err != nil {
 		return reconciler.ExternalObservation{}, err
+	}
+	if cr.Status.BlockedReason == nameUsedReason {
+		cr.Status.BlockedReason = "" // the other review's records are gone
 	}
 	if snapCM == nil {
 		cr.Status.Phase = campaignv1alpha1.PhaseOpen
@@ -288,10 +297,6 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	cr.Status.Approved = ptr.To(approved)
 	cr.Status.Pending = ptr.To(total - decided)
 
-	evCM, err := e.getEvidence(ctx, cr)
-	if err != nil {
-		return reconciler.ExternalObservation{}, err
-	}
 	if evCM != nil {
 		ev, err := report.UnmarshalEvidence([]byte(evCM.Data[report.EvidenceKey]))
 		if err != nil {
@@ -404,7 +409,7 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 		return errNotCampaign
 	}
 
-	snapCM, grants, err := e.getSnapshot(ctx, cr)
+	snapCM, grants, _, err := e.ownRecords(ctx, cr)
 	if err != nil {
 		return err
 	}
@@ -490,7 +495,8 @@ func manualActionsOf(ev *report.Evidence) []campaignv1alpha1.ManualAction {
 //
 // That is a deletion the controller declines. Each kept ConfigMap is recorded
 // as one: verb delete, outcome denied, denial_reason kept_resource_policy. A
-// ConfigMap that does not exist is not kept, so it is not recorded. Both are
+// ConfigMap that does not exist, or that belongs to another review, is not
+// kept by this deletion, so it is not recorded. Both are
 // read before anything is recorded: if either read fails, nothing is recorded
 // and the error makes the runtime retry, so a retry cannot record one twice.
 // Where records are stored, the campaign then waits until all of them are sent (announce.go, end).
@@ -534,6 +540,9 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 		if err != nil {
 			return fmt.Errorf("cannot read the %s configmap kept on removal: %w", name, err)
 		}
+		if !owns(cr, cm) {
+			continue
+		}
 		kept = append(kept, cm)
 		roles = append(roles, role)
 	}
@@ -541,9 +550,13 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 	if err := e.end(ctx, cr, kept, roles); err != nil {
 		return err
 	}
-	e.log.Info("AccessReviewCampaign removed, snapshot and evidence kept for audit", "campaign", cr.Name)
+	what := "snapshot and evidence report kept for audit"
+	if len(kept) == 0 {
+		what = "it had no snapshot or evidence report of its own"
+	}
+	e.log.Info("AccessReviewCampaign removed, "+what, "campaign", cr.Name)
 	e.rec.Event(cr, plumbingevent.Normal(reasonCampaignRemoved, actionCloseCampaign,
-		fmt.Sprintf("campaign %q removed, snapshot and evidence report kept for audit", cr.Name)))
+		fmt.Sprintf("campaign %q removed, %s", cr.Name, what)))
 	cr.Status.RemovalRecordedAt = ptr.To(metav1.NewTime(e.now()))
 	return nil
 }
@@ -563,6 +576,70 @@ func evidenceName(cr *campaignv1alpha1.AccessReviewCampaign) string {
 	return cr.Name + "-evidence"
 }
 
+// nameUsedReason is status.blockedReason of a review whose name belongs to the kept records of another one.
+const nameUsedReason = "this name was already used for another review, whose records are kept, so this review does not go on: " +
+	"start a new review with another name"
+
+var errNameUsed = errors.New(nameUsedReason)
+
+// owns says whether a snapshot or evidence ConfigMap was written for this very campaign. The names are built
+// from the campaign's name, and the ConfigMaps outlive the campaign, so the name alone does not say it.
+//
+// The ConfigMap carries the uid of its campaign. One written by an earlier version of the controller carries
+// none: it belongs to the campaign unless it is older than it.
+func owns(cr *campaignv1alpha1.AccessReviewCampaign, cm *corev1.ConfigMap) bool {
+	if uid, ok := cm.Annotations[report.CampaignUIDAnnotation]; ok {
+		return uid == string(cr.UID)
+	}
+	return !cm.CreationTimestamp.Before(&cr.CreationTimestamp)
+}
+
+// ownRecords reads the campaign's snapshot and evidence report, each nil when it does not exist. If either
+// name is taken by another review's ConfigMap the error is errNameUsed: both are looked at before anything
+// is done, because a review that starts must also be able to record its report. The same holds before the
+// snapshot for decisions older than the campaign: they hold the names that its own decisions need. A review
+// that has its snapshot is not stopped by them, reviewDecisions ignores them.
+func (e *external) ownRecords(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) (*corev1.ConfigMap, []report.GrantRecord, *corev1.ConfigMap, error) {
+	snapCM, grants, err := e.getSnapshot(ctx, cr)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	evCM, err := e.getEvidence(ctx, cr)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if snapCM == nil {
+		older, err := e.olderDecisions(ctx, cr)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if older {
+			return nil, nil, nil, errNameUsed
+		}
+	}
+	return snapCM, grants, evCM, nil
+}
+
+// nameUsed is the observation of a campaign whose name belongs to another review's records. Nothing is
+// written, revoked or closed, and the status says why and refers to nothing of the other review. It is not an
+// error: it is looked at again at the poll interval.
+func (e *external) nameUsed(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) reconciler.ExternalObservation {
+	st := &cr.Status
+	if st.BlockedReason != nameUsedReason {
+		e.log.Info("Review does not go on: its name belongs to the kept records of another review", "campaign", cr.Name)
+		e.rec.Event(cr, plumbingevent.Warning(reasonNameUsed, actionSnapshotGrants, errNameUsed))
+	}
+	st.Phase = campaignv1alpha1.PhaseOpen
+	st.BlockedReason = nameUsedReason
+	st.SnapshotRef, st.SnapshotAt = nil, nil
+	st.EvidenceRef, st.EvidenceSHA256, st.ClosedAt = nil, "", nil
+	st.TotalGrants, st.Decided, st.Approved, st.Pending, st.Revoked, st.NeedsPerson = nil, nil, nil, nil, nil, nil
+	st.ManualActions, st.IgnoredDecisions = nil, nil
+	cr.SetConditions(commonv1.Unavailable().WithMessage("campaign open: " + nameUsedReason))
+	e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
+	return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}
+}
+
 func (e *external) getSnapshot(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign) (*corev1.ConfigMap, []report.GrantRecord, error) {
 	cm := &corev1.ConfigMap{}
 	err := e.kube.Get(ctx, types.NamespacedName{Namespace: storageNamespace(cr), Name: snapshotName(cr)}, cm)
@@ -571,6 +648,9 @@ func (e *external) getSnapshot(ctx context.Context, cr *campaignv1alpha1.AccessR
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot get snapshot configmap: %w", err)
+	}
+	if !owns(cr, cm) {
+		return nil, nil, errNameUsed
 	}
 	grants, err := report.UnmarshalGrants([]byte(cm.Data[report.SnapshotKey]))
 	if err != nil {
@@ -587,6 +667,9 @@ func (e *external) getEvidence(ctx context.Context, cr *campaignv1alpha1.AccessR
 	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot get evidence configmap: %w", err)
+	}
+	if !owns(cr, cm) {
+		return nil, errNameUsed
 	}
 	return cm, nil
 }
@@ -671,6 +754,9 @@ func (e *external) takeSnapshot(ctx context.Context, cr *campaignv1alpha1.Access
 			Name:      snapshotName(cr),
 			Labels: map[string]string{
 				report.CampaignLabel: cr.Name,
+			},
+			Annotations: map[string]string{
+				report.CampaignUIDAnnotation: string(cr.UID),
 			},
 		},
 		Immutable: ptr.To(true),
@@ -894,7 +980,8 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 				report.CampaignLabel: cr.Name,
 			},
 			Annotations: map[string]string{
-				report.ChecksumAnnotation: sha,
+				report.ChecksumAnnotation:    sha,
+				report.CampaignUIDAnnotation: string(cr.UID),
 			},
 		},
 		Immutable: ptr.To(true),

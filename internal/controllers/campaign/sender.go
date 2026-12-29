@@ -10,6 +10,7 @@ import (
 	campaignv1alpha1 "github.com/krateo-platformops/access-review/apis/campaign/v1alpha1"
 	"github.com/krateo-platformops/access-review/internal/auditing"
 	otellogging "github.com/krateo-platformops/access-review/internal/logging"
+	"github.com/krateo-platformops/access-review/internal/report"
 	"github.com/krateo-platformops/audit"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -356,16 +357,19 @@ func (t *trail) resolve(ctx context.Context, c campaignv1alpha1.AuditCampaign, e
 		if client.IgnoreNotFound(err) != nil {
 			return fmt.Errorf("cannot read the %s ConfigMap: %w", e.Role, err)
 		}
-		exists[e.Role] = err == nil
+		// One that carries the uid of another campaign is not what this step announced.
+		uid, marked := cm.Annotations[report.CampaignUIDAnnotation]
+		there := err == nil && (!marked || uid == c.UID)
+		exists[e.Role] = there
 		if e.Steps[at].Outcome != "" {
 			continue
 		}
-		n := note{configMap: e.DeepCopy(), step: e.Steps[at], drop: err != nil}
-		if err == nil {
+		n := note{configMap: e.DeepCopy(), step: e.Steps[at], drop: !there}
+		if there {
 			n.configMap.UID, n.configMap.ResourceVersion = string(cm.UID), cm.ResourceVersion
 			n.step.Outcome, n.step.Time = audit.OutcomeSuccess, metav1.NewMicroTime(cm.CreationTimestamp.UTC())
 		}
-		if err == nil || ended {
+		if there || ended {
 			notes = append(notes, n)
 		}
 	}
