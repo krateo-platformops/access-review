@@ -348,6 +348,7 @@ func TestAdmissionPoliciesShipByDefaultAndCanBeTurnedOff(t *testing.T) {
 		"kind: ValidatingAdmissionPolicy\n",
 		"name: access-review-decision-reviewer",
 		"name: access-review-campaign-decision-reviewer",
+		"name: access-review-audit-writer",
 		"object.spec.reviewedBy == request.userInfo.username",
 		"request.userInfo.username",
 		"validationActions: [\"Deny\"]",
@@ -357,8 +358,8 @@ func TestAdmissionPoliciesShipByDefaultAndCanBeTurnedOff(t *testing.T) {
 			t.Errorf("default render lacks %q", want)
 		}
 	}
-	if n := strings.Count(m, "kind: ValidatingAdmissionPolicyBinding"); n != 2 {
-		t.Errorf("%d bindings, want 2", n)
+	if n := strings.Count(m, "kind: ValidatingAdmissionPolicyBinding"); n != 3 {
+		t.Errorf("%d bindings, want 3", n)
 	}
 	off, err := Render("--set", "admission.enabled=false")
 	if err != nil {

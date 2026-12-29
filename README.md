@@ -206,12 +206,15 @@ has at most one decision and a second one is refused as already existing. The ti
 object's `creationTimestamp`.
 
 The reviewer is attested by the apiserver, not claimed by the browser. `admission.enabled` (default true,
-Kubernetes 1.30 or later) ships two `ValidatingAdmissionPolicy` objects with bindings:
+Kubernetes 1.30 or later) ships three `ValidatingAdmissionPolicy` objects with bindings:
 
 - an `AccessReviewDecision` is accepted only if `spec.reviewedBy` equals the authenticated requester's
   username (`request.userInfo.username`), it is named `<campaign>-<grantID>`, and it is never changed;
 - a decision written into a campaign (`spec.decisions`) is accepted only if it was already there or its
-  `reviewedBy` is the requester.
+  `reviewedBy` is the requester;
+- an `AccessReviewAudit` is written by the controller only. The cluster's garbage collector may delete it and change its
+  metadata, never its content; set `admission.garbageCollectors` if yours works under another username than the two
+  Kubernetes uses.
 
 Admission cannot read the campaign's snapshot, so the assigned reviewer is enforced by the controller: it
 applies a decision only when `reviewedBy` is the reviewer assigned to that grant (the snapshot's `reviewer`)

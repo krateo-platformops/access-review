@@ -83,10 +83,10 @@ func TestTheCRDComesOnlyFromTheCRDsChart(t *testing.T) {
 	}
 
 	got := renderCRDs(t, CRDsChart)
-	if len(got) != 2 {
-		t.Fatalf("the %s chart renders %d CRDs, want the campaign and the decision", CRDsChart, len(got))
+	if len(got) != 3 {
+		t.Fatalf("the %s chart renders %d CRDs, want the campaign, the decision and the audit object", CRDsChart, len(got))
 	}
-	// Both are preserved on uninstall, and the campaign is the one compared with crds/ below.
+	// All are preserved on uninstall, and the campaign is the one compared with crds/ below.
 	for _, c := range got {
 		m, _ := c["metadata"].(map[string]any)
 		a, _ := m["annotations"].(map[string]any)
@@ -94,18 +94,19 @@ func TestTheCRDComesOnlyFromTheCRDsChart(t *testing.T) {
 			t.Fatalf("CRD %v annotation helm.sh/resource-policy = %v, want keep", m["name"], a["helm.sh/resource-policy"])
 		}
 	}
-	var decision map[string]any
+	var names []string
 	idx := 0
 	for i, c := range got {
 		m, _ := c["metadata"].(map[string]any)
-		if m["name"] == crdName {
+		name, _ := m["name"].(string)
+		names = append(names, name)
+		if name == crdName {
 			idx = i
-		} else {
-			decision = c
 		}
 	}
-	if m, _ := decision["metadata"].(map[string]any); m["name"] != "accessreviewdecisions.accessreview.krateo.io" {
-		t.Fatalf("second CRD %v, want accessreviewdecisions.accessreview.krateo.io", m["name"])
+	slices.Sort(names)
+	if want := []string{"accessreviewaudits.accessreview.krateo.io", crdName, "accessreviewdecisions.accessreview.krateo.io"}; !slices.Equal(names, want) {
+		t.Fatalf("the chart renders %v, want %v", names, want)
 	}
 	got = []map[string]any{got[idx]}
 	meta, _ := got[0]["metadata"].(map[string]any)

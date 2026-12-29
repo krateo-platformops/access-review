@@ -1,6 +1,6 @@
 apiVersion: v2
 name: access-review-crds
-description: Krateo access-review CRD (AccessReviewCampaign)
+description: Krateo access-review CRDs (AccessReviewCampaign, AccessReviewDecision, AccessReviewAudit)
 type: application
 
 # Dedicated CRD chart, the platform convention every CRD-owning component follows (authn-crds,

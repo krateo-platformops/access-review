@@ -17,6 +17,16 @@ rules:
   - apiGroups: ["accessreview.krateo.io"]
     resources: ["accessreviewdecisions"]
     verbs: ["list"]
+  # The audit records of each campaign, one object of the same name, until they are sent. list is used at the start, for an
+  # object whose campaign is gone; delete because the garbage collector never removes an object left without an owner.
+  - apiGroups: ["accessreview.krateo.io"]
+    resources: ["accessreviewaudits"]
+    verbs: ["get", "list", "create", "update", "delete"]
+  # Whether the campaigns' definition is being deleted. This one name only.
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get"]
+    resourceNames: ["accessreviewcampaigns.accessreview.krateo.io"]
   # Grants-in-scope: snapshotted and, on revoke, updated/deleted.
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings", "clusterrolebindings"]

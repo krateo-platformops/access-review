@@ -363,10 +363,20 @@
     "admission": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Admission that binds a decision's reviewer to the requester.",
+      "description": "Admission that binds a decision's reviewer to the requester, and lets only the controller write an AccessReviewAudit.",
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "garbageCollectors": {
+          "type": "array",
+          "description": "The usernames the cluster's garbage collector works under.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^system:[^*\\s]+$"
+          }
         }
       }
     }
