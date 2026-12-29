@@ -49,7 +49,8 @@ const (
 
 // errOtherCampaign: the object of that name belongs to an earlier campaign. Nothing is added to it or read from it; the
 // sender sends what it still holds and deletes it.
-var errOtherCampaign = errors.New("the AccessReviewAudit of this name belongs to an earlier campaign")
+var errOtherCampaign = errors.New("an earlier review of this name still has audit records to send, so those of this one cannot be stored yet; " +
+	"use every review name once")
 
 // courier sends records and says whether they were accepted.
 type courier interface {

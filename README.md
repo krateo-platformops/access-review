@@ -286,7 +286,8 @@ to one minute; the log says at most once every ten minutes that records are wait
   record says `krateo.audit.outcome` `unknown`.
 - **More than one attempt.** The first failed attempt at a revocation is stored; when it has been sent, the next one takes its
   place. Attempts in between, and whatever follows when a revoked grant is given back, go out at once and are not stored; one that is
-  not accepted is counted and logged as lost.
+  not accepted is counted and logged as lost. When the controller ends before such a record is sent, it is not sent again: the
+  stored step of that grant and the report still say what became of it.
 - **A refused record.** A record the endpoint refuses for its content (400, 413, 422 or a partial success) is not sent again,
   and holds up no other. It is counted in `krateo_audit_records_lost_total{reason}` and logged.
 - **The store does not take the step.** The change waits and is tried again, but removing access does not wait forever: two

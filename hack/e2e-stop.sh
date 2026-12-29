@@ -12,7 +12,8 @@
 #     period, the record arrives, once;
 #   - a campaign is deleted while the endpoint is away: it says how many records wait, and goes when they are sent;
 #   - audit records are switched off: the campaign goes at once and the log has the number;
-#   - the chart is uninstalled before the campaigns and the definitions: both ways out that the README describes.
+#   - the chart is uninstalled before the campaigns and the definitions: both ways out that the README describes;
+#   - the same by hand while the chart stays installed: refused with the admission rule, done with admission.enabled false.
 # Requires: kubectl, helm, jq.
 set -uo pipefail
 VERSION="${1:?version}"
@@ -205,6 +206,11 @@ if waiting first nobody; then
   received first-snapshot && pass "the record that waited is at the collector" || fail "the record that waited is NOT at the collector"
 fi
 
+# exactly the commands of the README
+by_hand() {
+  sed -n '/<!-- by-hand -->/,/<!-- end -->/p' "$ROOT/README.md" | sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' > "$W/by-hand.sh"
+  [ -s "$W/by-hand.sh" ] && bash "$W/by-hand.sh" > "$W/by-hand.log" 2>&1
+}
 step "9. The controller is gone for good: by hand"
 helm uninstall access-review -n "$NS" --wait >/dev/null 2>&1
 helm uninstall access-review-crds -n "$NS" >/dev/null 2>&1
@@ -213,10 +219,26 @@ if waiting last nobody; then
   helm uninstall access-review -n "$NS" --wait >/dev/null
   kubectl delete $DEFS --wait=false >/dev/null; sleep 5
   [ "$(left)" -ge 2 ] && pass "(control) the definitions wait for their objects" || fail "control: $(left) definitions are left"
-  # exactly the commands of the README
-  sed -n '/<!-- by-hand -->/,/<!-- end -->/p' "$ROOT/README.md" | sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' > "$W/by-hand.sh"
-  [ -s "$W/by-hand.sh" ] && bash "$W/by-hand.sh" > "$W/by-hand.log" 2>&1; cut -c1-200 "$W/by-hand.log" | head -10
+  by_hand; cut -c1-200 "$W/by-hand.log" | head -10
   within 60 no_defs && pass "with the commands of the README, all definitions go" || fail "$(left) definitions are left"
+fi
+
+step "10. The controller is gone for good and the chart stays installed: by hand, with admission.enabled false"
+helm uninstall access-review-crds -n "$NS" >/dev/null 2>&1
+helm install access-review-crds "$W/access-review-crds" -n "$NS" --wait >/dev/null && upgrade || fail "a new installation"
+no_pod() { [ -z "$(kubectl -n "$NS" get pods -l "$SEL" -o name)" ]; }
+stopped() { kubectl -n "$NS" scale "deploy/$DEPLOY" --replicas=0 >/dev/null && within 60 no_pod; }
+if waiting stays nobody; then
+  stopped || fail "the controller still runs"
+  kubectl delete accessreviewcampaigns stays --wait=false >/dev/null
+  by_hand; sleep 5
+  there accessreviewaudits stays && grep -q "is written by the access-review controller only" "$W/by-hand.log" && pass "(control) with the rule the stored steps are not released" || { fail "control: released, or refused by something else"; cut -c1-300 "$W/by-hand.log" | head -5; }
+  # The upgrade starts the controller again; the endpoint is still away, so it sends and releases nothing.
+  upgrade --set admission.enabled=false || fail "the upgrade"
+  stopped || fail "the controller still runs"
+  there accessreviewaudits stays && pass "(control) they are still there with the rule off" || fail "control: they went without the commands"
+  by_hand; cut -c1-200 "$W/by-hand.log" | head -10
+  within 60 gone accessreviewaudits stays && gone accessreviewcampaigns stays && pass "with the commands of the README, the campaign and its stored steps go" || fail "something is still there"
 fi
 
 echo; echo "$CHECKS checks, $FAILS failed"; [ "$FAILS" = 0 ]
