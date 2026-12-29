@@ -77,7 +77,7 @@ jobs:
         run: |
           kind create cluster --name report-form --kubeconfig "$RUNNER_TEMP/kind-report.kubeconfig"
           KUBECONFIG="$RUNNER_TEMP/kind-report.kubeconfig" hack/e2e-report-form.sh
-      - name: every way the controller stops sends the audit records still waiting (kind, the image of this commit)
+      - name: no audit record depends on the process that made it, and uninstalling ends (kind, the image of this commit)
         # Built and loaded here, never pushed. make names the image as the chart does.
         run: |
           make image VERSION=0.0.0-ci

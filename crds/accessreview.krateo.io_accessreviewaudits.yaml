@@ -68,8 +68,7 @@ spec:
                 - message: spec.campaign is not changed once it is set
                   rule: self == oldSelf
               configMaps:
-                description: 'The lists are atomic: one managedFields entry for each
-                  item would roughly double the object.'
+                description: 'ConfigMaps: the snapshot and the evidence report.'
                 items:
                   description: An AuditConfigMap is the snapshot or the evidence report
                     of the campaign, and what was done with it.
@@ -107,7 +106,6 @@ spec:
                               be sent.'
                             enum:
                             - Sent
-                            - Untracked
                             - Lost
                             type: string
                           outcome:
@@ -165,6 +163,7 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               grants:
+                description: Grants with at least one step.
                 items:
                   description: An AuditGrant is one grant of the campaign, and what
                     was done with it. The facts are stored once, for all its steps.
@@ -246,7 +245,6 @@ spec:
                               be sent.'
                             enum:
                             - Sent
-                            - Untracked
                             - Lost
                             type: string
                           outcome:

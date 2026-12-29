@@ -22,6 +22,14 @@ type Failure struct{ Code, Text string }
 // FailureFunc is told, once per batch the exporter gave up on, how many records were lost and why.
 type FailureFunc func(records int, why Failure)
 
+// The codes of an answer that took the request and refused some of its records, or none.
+const (
+	CodeRejected = "rejected"
+	CodeWarning  = "warning"
+)
+
+var partialRE = regexp.MustCompile(`OTLP partial success: .*\((\d+) \S+ rejected\)`)
+
 var statusRE = regexp.MustCompile(`failed to send logs to \S+: (\d{3}) `)
 
 // Classify names the reason an export failed, from the error's kind only; the error text itself is never passed on
@@ -39,6 +47,12 @@ func Classify(err error) Failure {
 	}
 	if m := statusRE.FindStringSubmatch(err.Error()); m != nil {
 		return Failure{"http_" + m[1], "the endpoint answered HTTP " + m[1]}
+	}
+	if m := partialRE.FindStringSubmatch(err.Error()); m != nil {
+		if m[1] == "0" {
+			return Failure{CodeWarning, "the endpoint accepted the records with a remark"}
+		}
+		return Failure{CodeRejected, "the endpoint refused some records of a request"}
 	}
 	// The SDK's retry-able answers (429, 502, 503, 504) carry no status code in the error.
 	if strings.Contains(err.Error(), "retry-able request failure") {

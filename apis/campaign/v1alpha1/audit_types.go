@@ -30,8 +30,6 @@ const (
 const (
 	// AuditDeliverySent: the OTLP endpoint accepted the record.
 	AuditDeliverySent = "Sent"
-	// AuditDeliveryUntracked: the step was finished before the object existed. Its record is not sent again.
-	AuditDeliveryUntracked = "Untracked"
 	// AuditDeliveryLost: the record cannot be sent. It is counted and logged.
 	AuditDeliveryLost = "Lost"
 )
@@ -75,7 +73,7 @@ type AuditStep struct {
 	CampaignGeneration int64 `json:"campaignGeneration,omitempty"`
 
 	// Delivery: empty while the record waits to be sent.
-	// +kubebuilder:validation:Enum=Sent;Untracked;Lost
+	// +kubebuilder:validation:Enum=Sent;Lost
 	// +optional
 	Delivery string `json:"delivery,omitempty"`
 }
@@ -166,17 +164,20 @@ type AuditGrant struct {
 	Steps []AuditStep `json:"steps"`
 }
 
+// The lists of an AccessReviewAudit are atomic: one managedFields entry for each item would roughly double the object.
+
 // An AccessReviewAuditSpec holds all that the records of one campaign need, so they can be sent without the campaign.
 type AccessReviewAuditSpec struct {
 	// Campaign never changes.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.campaign is not changed once it is set"
 	Campaign AuditCampaign `json:"campaign"`
 
-	// The lists are atomic: one managedFields entry for each item would roughly double the object.
+	// ConfigMaps: the snapshot and the evidence report.
 	// +listType=atomic
 	// +optional
 	ConfigMaps []AuditConfigMap `json:"configMaps,omitempty"`
 
+	// Grants with at least one step.
 	// +listType=atomic
 	// +optional
 	Grants []AuditGrant `json:"grants,omitempty"`

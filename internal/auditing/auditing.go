@@ -55,9 +55,9 @@ func NewEmitter(logger log.Logger, actor string, mp metric.MeterProvider) *audit
 // from "the trail missed it".
 const MetricExcluded = "krateo.audit.writes.excluded"
 
-// MetricRecordsLost counts audit records the OTLP exporter gave up on (after its own retries), by reason code:
-// connection_refused, timeout, name_not_resolved, http_<status>, temporary_status, other. An alarm on a rate above
-// zero is how a missing collector is noticed.
+// MetricRecordsLost counts audit records that are not sent again, by reason code: dropped (they were waiting when audit
+// records were switched off, or when their campaign had to go), rejected and http_<status> (the endpoint refused them), and,
+// for a record sent without being stored, connection_refused, timeout, name_not_resolved, temporary_status, other.
 const MetricRecordsLost = "krateo.audit.records.lost"
 
 // Reasons a write is excluded.
@@ -115,6 +115,33 @@ func (l *Lost) Add(ctx context.Context, reason string, n int) {
 		return
 	}
 	l.c.Add(ctx, int64(n), metric.WithAttributes(attribute.String("reason", reason)))
+}
+
+// MetricStepsUnstored counts the audit steps the controller could not store before it made the change they are about.
+const MetricStepsUnstored = "krateo.audit.steps.unstored"
+
+// Unstored is the counter of steps that could not be stored. A nil *Unstored counts nothing.
+type Unstored struct{ c metric.Int64Counter }
+
+// NewUnstored registers the counter on mp (the global MeterProvider when nil).
+func NewUnstored(mp metric.MeterProvider) (*Unstored, error) {
+	if mp == nil {
+		mp = otel.GetMeterProvider()
+	}
+	c, err := mp.Meter("github.com/krateo-platformops/access-review/auditing").Int64Counter(MetricStepsUnstored,
+		metric.WithDescription("Audit steps that could not be stored before the change they are about was made."))
+	if err != nil {
+		return nil, fmt.Errorf("cannot register %s: %w", MetricStepsUnstored, err)
+	}
+	return &Unstored{c: c}, nil
+}
+
+// Add counts n steps.
+func (u *Unstored) Add(ctx context.Context, n int) {
+	if u == nil || n <= 0 {
+		return
+	}
+	u.c.Add(ctx, int64(n))
 }
 
 // Add counts n excluded writes of action for reason.

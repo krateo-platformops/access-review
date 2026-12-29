@@ -101,15 +101,22 @@ owns with `scope.labelSelector` (e.g. capability-derived bindings); the
 integration test does the same. The fake-client unit test cannot surface this
 because it starts from an empty cluster.
 
-## 3b. Stopping — the chart of this source tree on kind
-`hack/e2e-stop.sh <version>` installs the chart with an image built from this source and a collector, and makes the
-exporter hold its records for an hour, so that only the stop can send them:
+## 3b. Stopping and uninstalling — the chart of this source tree on kind
+`hack/e2e-stop.sh <version>` installs the chart with an image built from this source and a collector. The endpoint is away
+while a review runs, then the controller stops, then the endpoint is back:
 
-- the lease is taken over: the controller ends with exit code 1 and the record is at the collector;
-- the pod is deleted: the record is at the collector;
+- the lease is taken over (the controller ends with exit code 1), or the pod is deleted: the record arrives, once;
 - the pod is deleted while the endpoint accepts connections and never answers: the pod ends by itself inside its grace
-  period, and its log says how many records were not accepted;
+  period, and the record arrives, once;
+- a campaign is deleted: it says how many records wait, and goes when they are sent;
+- `otel.auditLogs: false`: the campaign goes at once and the log has the number;
+- the controller is uninstalled before the definitions: both ways out that the README describes, the second with the very
+  commands of the README;
 - `--version` and the records' `service.version` are the version of the build.
+
+The order of storing, changing and sending, the limits, and an end in the middle are in
+`internal/controllers/campaign/trail_test.go`; the largest review with every change refused and an end in the middle runs on a
+real apiserver in `trail_envtest_test.go`.
 
 `main_test.go` keeps `os.Exit` to one place, and the manager's and the flush's limits inside the pod's grace period.
 

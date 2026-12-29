@@ -168,6 +168,12 @@ func run() int {
 		return 1
 	}
 
+	unstored, err := auditing.NewUnstored(mp)
+	if err != nil {
+		log.Error(err, "Cannot setup the audit metrics")
+		return 1
+	}
+
 	lp, logShutdown, err := otellogging.Setup(otelCtx, build, otellogging.NewReporter(
 		func(m string) { log.Info(m) }, 10*time.Minute, time.Now,
 		func(n int, why otellogging.Failure) { lost.Add(context.Background(), why.Code, n) }))
@@ -180,6 +186,7 @@ func run() int {
 	// Schema v1, writer class controller: every record names this
 	// controller's ServiceAccount (downward API) as its actor.
 	var auditEmitter *audit.Emitter
+	var courier *auditing.Courier
 	if lp != nil {
 		actor := audit.ControllerActor()
 		if actor == "" {
@@ -187,6 +194,12 @@ func run() int {
 				" is unset, so every audit record is marked krateo.audit.incomplete=actor")
 		}
 		auditEmitter = auditing.NewProviderEmitter(lp, actor, mp)
+		exp, res, err := otellogging.Direct(otelCtx, build)
+		if err != nil {
+			log.Error(err, "Cannot setup the sender of the audit records")
+			return 1
+		}
+		courier = auditing.NewCourier(exp, res, lp, actor, mp)
 		otel.SetErrorHandler(otellogging.ExportErrorHandler(func(m string) { log.Info(m) }, 10*time.Minute, time.Now))
 	}
 
@@ -200,6 +213,9 @@ func run() int {
 			Timeout: *timeout,
 		},
 		Audit:                  auditEmitter,
+		Courier:                courier,
+		Lost:                   lost,
+		Unstored:               unstored,
 		Excluded:               excluded,
 		RebindableClusterRoles: splitList(*rebindableClusterRoles),
 		RebindableRoles:        splitList(*rebindableRoles),

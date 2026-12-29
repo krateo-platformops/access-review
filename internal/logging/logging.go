@@ -92,16 +92,42 @@ func Setup(ctx context.Context, build string, onFail FailureFunc) (*sdklog.Logge
 		return nil, noop, nil
 	}
 
-	opts := []otlploghttp.Option{}
-	if ep, ok := logsEndpointURL(); ok {
-		opts = append(opts, otlploghttp.WithEndpointURL(ep))
-	}
-
-	exp, err := otlploghttp.New(ctx, opts...)
+	exp, err := newExporter(ctx)
 	if err != nil {
 		return nil, noop, err
 	}
+	res := newResource(ctx, build)
 
+	d := &delivery{}
+	lp := sdklog.NewLoggerProvider(
+		sdklog.WithResource(res),
+		sdklog.WithProcessor(countingProcessor{d}),
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(&reportingExporter{Exporter: exp, onFail: onFail, delivery: d})),
+	)
+	return lp, d.shutdown(lp.Shutdown), nil
+}
+
+// Direct is an exporter to the same endpoint, and the same resource, for records whose sender waits for the answer and
+// decides itself when to try again. (nil, nil, nil) when the gate is off.
+func Direct(ctx context.Context, build string) (sdklog.Exporter, *resource.Resource, error) {
+	if !logsEnabled() {
+		return nil, nil, nil
+	}
+	exp, err := newExporter(ctx, otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}))
+	if err != nil {
+		return nil, nil, err
+	}
+	return exp, newResource(ctx, build), nil
+}
+
+func newExporter(ctx context.Context, opts ...otlploghttp.Option) (*otlploghttp.Exporter, error) {
+	if ep, ok := logsEndpointURL(); ok {
+		opts = append(opts, otlploghttp.WithEndpointURL(ep))
+	}
+	return otlploghttp.New(ctx, opts...)
+}
+
+func newResource(ctx context.Context, build string) *resource.Resource {
 	res, err := resource.New(ctx,
 		resource.WithAttributes(
 			semconv.ServiceName(ServiceName), // -> otel_logs.ServiceName
@@ -111,14 +137,7 @@ func Setup(ctx context.Context, build string, onFail FailureFunc) (*sdklog.Logge
 	if err != nil && res == nil {
 		res = resource.Default()
 	}
-
-	d := &delivery{}
-	lp := sdklog.NewLoggerProvider(
-		sdklog.WithResource(res),
-		sdklog.WithProcessor(countingProcessor{d}),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(&reportingExporter{Exporter: exp, onFail: onFail, delivery: d})),
-	)
-	return lp, d.shutdown(lp.Shutdown), nil
+	return res
 }
 
 // logsEndpointURL is the URL the log exporter posts to, and whether one is
