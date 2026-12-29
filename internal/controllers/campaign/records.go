@@ -48,7 +48,15 @@ type note struct {
 
 func (e *external) step(cr *campaignv1alpha1.AccessReviewCampaign, name, verb, outcome string, status int) campaignv1alpha1.AuditStep {
 	return campaignv1alpha1.AuditStep{Step: name, Time: metav1.NewMicroTime(e.now().UTC().Truncate(time.Microsecond)), Verb: verb, Outcome: outcome,
-		StatusCode: int32(noStatusIfDenied(outcome, status)), CampaignGeneration: cr.Generation}
+		StatusCode: statusCode(noStatusIfDenied(outcome, status)), CampaignGeneration: cr.Generation}
+}
+
+// statusCode is an HTTP status as the definition holds it, 0 for none.
+func statusCode(n int) int32 {
+	if n < 100 || n > 599 {
+		return 0
+	}
+	return int32(n)
 }
 
 func (e *external) configMapNote(ctx context.Context, _ *campaignv1alpha1.AccessReviewCampaign, cm *corev1.ConfigMap, role, sum string, s campaignv1alpha1.AuditStep) note {
