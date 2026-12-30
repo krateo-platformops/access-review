@@ -67,13 +67,17 @@ jobs:
         run: |
           kind create cluster --name admission-text --kubeconfig "$RUNNER_TEMP/kind-adm.kubeconfig"
           KUBECONFIG="$RUNNER_TEMP/kind-adm.kubeconfig" hack/e2e-admission-text.sh
+      - name: audit objects are written by the controller only, and every kind of campaign deletion ends (with controls)
+        run: |
+          kind create cluster --name audit-object --kubeconfig "$RUNNER_TEMP/kind-audit.kubeconfig"
+          KUBECONFIG="$RUNNER_TEMP/kind-audit.kubeconfig" hack/e2e-audit-object.sh
       - name: report text form against a real apiserver (fenced on frontend-crds 1.8.199, plain with Download on 1.8.232)
         # helm's lookup returns nothing offline, so the chart's choice between the two forms of the report text is only
         # visible when rendering against a cluster that holds the Markdown CRD of one portal version or the other.
         run: |
           kind create cluster --name report-form --kubeconfig "$RUNNER_TEMP/kind-report.kubeconfig"
           KUBECONFIG="$RUNNER_TEMP/kind-report.kubeconfig" hack/e2e-report-form.sh
-      - name: every way the controller stops sends the audit records still waiting (kind, the image of this commit)
+      - name: no audit record depends on the process that made it, and uninstalling ends (kind, the image of this commit)
         # Built and loaded here, never pushed. make names the image as the chart does.
         run: |
           make image VERSION=0.0.0-ci

@@ -37,6 +37,7 @@ const (
 	bodyGrantRevoked     = "grant revoked"
 	bodyRevokeFailed     = "grant revocation failed"
 	bodyRevokeDenied     = "denied: role not rebindable"
+	bodyRevokeUnknown    = "grant revocation: outcome unknown"
 )
 
 // Verbs this controller sends to the apiserver.
@@ -103,21 +104,6 @@ func (e *external) preview(ctx context.Context, namespace string) audit.Preview 
 	return p
 }
 
-// causeOf is the cause_ref of a row: the campaign this reconcile acted on, at the generation it reconciled.
-// It is the cause of the snapshot, the evidence report, a kept deletion and a revocation that nobody
-// decided (the deadline with onExpiry=Revoke), whose actor is the controller. A revocation that a person
-// decided carries the decision instead (decisionCauseOf, through causeFor).
-func causeOf(cr *campaignv1alpha1.AccessReviewCampaign) audit.CauseRef {
-	return audit.CauseRef{
-		Group:      campaignv1alpha1.Group,
-		Version:    campaignv1alpha1.Version,
-		Resource:   "accessreviewcampaigns",
-		Name:       cr.Name, // cluster-scoped: no namespace
-		UID:        string(cr.UID),
-		Generation: cr.Generation,
-	}
-}
-
 // decisionCauseOf is the cause_ref of a revocation that a person decided through an AccessReviewDecision: that
 // object, at the generation it was read. A reader joins it over its uid to the signed request row of the write that
 // created it, which names the person who decided. AccessReviewDecision is cluster-scoped: no namespace.
@@ -130,16 +116,6 @@ func decisionCauseOf(d *campaignv1alpha1.AccessReviewDecision) audit.CauseRef {
 		UID:        string(d.UID),
 		Generation: d.Generation,
 	}
-}
-
-// causeFor is the cause_ref of the revocation of grant: the AccessReviewDecision that led to it when the decision
-// in effect is one (each grant its own, so two subjects of one binding each name theirs), the campaign otherwise
-// (a decision written in spec.decisions has no object of its own, and a deadline decides without one).
-func (e *external) causeFor(cr *campaignv1alpha1.AccessReviewCampaign, grantID string) audit.CauseRef {
-	if c, ok := e.decisionCauses[grantID]; ok {
-		return c
-	}
-	return causeOf(cr)
 }
 
 // contentSHA256 is the content hash (audit v0.6.0,
@@ -168,25 +144,12 @@ func noStatusIfDenied(outcome string, status int) int {
 
 // emitConfigMap records a write of the snapshot or evidence ConfigMap, with
 // the content hash of what was sent (sum, from contentSHA256).
-func (e *external) emitConfigMap(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, cm *corev1.ConfigMap, action, verb, outcome string, status int, body, sum string) {
-	e.audit.Emit(ctx, audit.Event{
-		ContentSHA256:         sum,
-		Cause:                 causeOf(cr),
-		Message:               body,
-		Namespace:             cm.Namespace,
-		Version:               "v1",
-		Resource:              "configmaps",
-		Kind:                  "ConfigMap",
-		ObjectName:            cm.Name,
-		ObjectUID:             string(cm.UID),
-		ObjectResourceVersion: cm.ResourceVersion,
-		Preview:               e.preview(ctx, cm.Namespace),
-		Action:                action,
-		Verb:                  verb,
-		HTTPMethod:            sentMethod(verb, outcome),
-		StatusCode:            noStatusIfDenied(outcome, status),
-		Outcome:               outcome,
-	})
+func (e *external) emitConfigMap(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, cm *corev1.ConfigMap, role, outcome string, status int, sum string) {
+	step := campaignv1alpha1.AuditStepCreated
+	if outcome != "" && outcome != audit.OutcomeSuccess {
+		step = campaignv1alpha1.AuditStepFailed
+	}
+	e.record(ctx, cr, e.configMapNote(ctx, cr, cm, role, sum, e.step(cr, step, verbCreate, outcome, status)))
 }
 
 // emitKept records the kept-deletion arm: the campaign CR is deleted and cm
@@ -195,26 +158,8 @@ func (e *external) emitConfigMap(ctx context.Context, cr *campaignv1alpha1.Acces
 // outcome denied, denial_reason kept_resource_policy; no request was sent, so
 // no HTTP method and no status code; no Message, because the reason is the
 // key, not the body. object_ref is the kept ConfigMap, cause_ref the campaign.
-func (e *external) emitKept(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, cm *corev1.ConfigMap) {
-	e.audit.Emit(ctx, audit.Event{
-		Action:       auditActionRemove,
-		Verb:         verbDelete,
-		Outcome:      audit.OutcomeDenied,
-		DenialReason: audit.DenialReasonKeptResourcePolicy,
-
-		// object_ref: the ConfigMap kept.
-		Namespace:             cm.Namespace,
-		Version:               "v1",
-		Resource:              "configmaps",
-		Kind:                  "ConfigMap",
-		ObjectName:            cm.Name,
-		ObjectUID:             string(cm.UID),
-		ObjectResourceVersion: cm.ResourceVersion,
-		Preview:               e.preview(ctx, cm.Namespace),
-
-		// cause_ref: the campaign whose deletion declined the delete.
-		Cause: causeOf(cr),
-	})
+func (e *external) emitKept(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, cm *corev1.ConfigMap, role string) {
+	e.record(ctx, cr, e.configMapNote(ctx, cr, cm, role, "", e.step(cr, campaignv1alpha1.AuditStepKept, verbDelete, audit.OutcomeDenied, 0)))
 }
 
 // bindingRef names the binding a revocation record is about.
@@ -230,26 +175,21 @@ func refOf(b *bindingRevocation, resourceVersion string) bindingRef {
 
 // emitRevoke records one revoked grant: the binding written (or left alone,
 // for a denied revocation) and its subject as the affected user.
-func (e *external) emitRevoke(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, b bindingRef, g report.GrantRecord, verb, outcome string, status int, body string) {
-	e.audit.Emit(ctx, audit.Event{
-		Cause:                 e.causeFor(cr, g.ID),
-		Message:               body,
-		AffectedUser:          affectedUser(g),
-		Namespace:             b.namespace,
-		Group:                 rbacGroup,
-		Version:               rbacVersion,
-		Resource:              bindingResource(b.kind),
-		Kind:                  b.kind,
-		ObjectName:            b.name,
-		ObjectUID:             b.uid,
-		ObjectResourceVersion: b.resourceVersion,
-		Preview:               e.preview(ctx, b.namespace),
-		Action:                auditActionRevoke,
-		Verb:                  verb,
-		HTTPMethod:            sentMethod(verb, outcome),
-		StatusCode:            noStatusIfDenied(outcome, status),
-		Outcome:               outcome,
-	})
+func (e *external) emitRevoke(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, b bindingRef, g report.GrantRecord, verb, outcome string, status int) {
+	e.record(ctx, cr, e.grantNote(ctx, b, g, e.decisionInEffect(g), e.step(cr, revokeStep(verb, outcome, status), verb, outcome, status)))
+}
+
+// revokeStep names what became of a revocation. An update the apiserver forbids is not tried again; any other failure is.
+func revokeStep(verb, outcome string, status int) string {
+	switch {
+	case outcome == audit.OutcomeDenied:
+		return campaignv1alpha1.AuditStepDenied
+	case outcome == audit.OutcomeFailure && verb == verbUpdate && status == http.StatusForbidden:
+		return campaignv1alpha1.AuditStepRefused
+	case outcome == audit.OutcomeFailure:
+		return campaignv1alpha1.AuditStepFailed
+	}
+	return campaignv1alpha1.AuditStepRevoked
 }
 
 // affectedUser is the Kubernetes username of a grant's subject: a User's
@@ -298,58 +238,49 @@ func (e *external) bindingOf(ctx context.Context, g report.GrantRecord) bindingR
 //   - deadline: nobody decided and the deadline did (onExpiry), the actor is the controller, the cause the campaign.
 func (e *external) decidedBy(g report.EvidenceGrant) (by, person string) {
 	if _, ok := e.decisionCauses[g.ID]; ok && g.ReviewedBy != "" && g.ReviewedBy != campaignv1alpha1.SystemReviewer {
-		return "person", g.ReviewedBy
+		return decidedByPerson, g.ReviewedBy
 	}
 	if g.Decision == "" || g.ReviewedBy == campaignv1alpha1.SystemReviewer {
-		return "deadline", ""
+		return decidedByDeadline, ""
 	}
-	return "person_unattested", ""
+	return decidedByPersonUnattested, ""
 }
 
 // emitDecisions writes one campaign.decide record per grant of the report, the decision in effect when the campaign
 // closed: keep or revoke, by whom, about which subject of which binding. A grant nobody decided at a deadline with
 // onExpiry=Keep is recorded as a decision of the deadline to keep it.
-func (e *external) emitDecisions(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, ev *report.Evidence) {
+func (e *external) emitDecisions(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, ev *report.Evidence, outcome string) {
 	for _, g := range ev.Grants {
-		decision := "keep"
-		if g.Decision == campaignv1alpha1.DecisionRevoke {
-			decision = "revoke"
-		}
-		by, person := e.decidedBy(g)
-		cause := causeOf(cr)
-		if by == "person" {
-			cause = e.decisionCauses[g.ID]
-		}
-		b := e.bindingOf(ctx, g.GrantRecord)
-		event := audit.Event{
-			Action:          audit.ActionCampaignDecide,
-			Verb:            verbUpdate, // the schema requires a verb; the library's own tests use update (a decision sends no request)
-			Outcome:         audit.OutcomeSuccess,
-			ReviewDecision:  decision,
-			ReviewDecidedBy: by,
-			Cause:           cause,
-
-			ReviewSubjectKind:      g.SubjectKind,
-			ReviewSubjectName:      g.SubjectName,
-			ReviewSubjectNamespace: g.SubjectNamespace,
-
-			Namespace:             b.namespace,
-			Group:                 rbacGroup,
-			Version:               rbacVersion,
-			Resource:              bindingResource(b.kind),
-			Kind:                  b.kind,
-			ObjectName:            b.name,
-			ObjectUID:             b.uid,
-			ObjectResourceVersion: b.resourceVersion,
-			Preview:               e.preview(ctx, b.namespace),
-		}
-		if g.SubjectKind == rbacv1.UserKind {
-			event.AffectedUser = g.SubjectName
-		}
-		if by == "person" {
-			event.UserName = person
-			event.ActorClass = audit.ClassHuman
-		}
-		e.audit.Emit(ctx, event)
+		// The schema requires a verb; the library's own tests use update (a decision sends no request).
+		e.record(ctx, cr, e.grantNote(ctx, e.bindingOf(ctx, g.GrantRecord), g.GrantRecord, e.decisionOf(g),
+			e.step(cr, campaignv1alpha1.AuditStepDecided, verbUpdate, outcome, 0)))
 	}
+}
+
+// decisionOf is the decision in effect on a grant of the report.
+func (e *external) decisionOf(g report.EvidenceGrant) campaignv1alpha1.AuditDecision {
+	d := campaignv1alpha1.AuditDecision{Value: "keep"}
+	if g.Decision == campaignv1alpha1.DecisionRevoke {
+		d.Value = "revoke"
+	}
+	d.By, d.Person = e.decidedBy(g)
+	if d.By == decidedByPerson {
+		c := e.decisionCauses[g.ID]
+		d.Name, d.UID, d.Generation = c.Name, c.UID, c.Generation
+	}
+	return d
+}
+
+// decisionInEffect is the decision a revocation is made on.
+func (e *external) decisionInEffect(g report.GrantRecord) campaignv1alpha1.AuditDecision {
+	d := e.decisions[g.ID]
+	return e.decisionOf(report.EvidenceGrant{GrantRecord: g, Decision: campaignv1alpha1.DecisionRevoke, ReviewedBy: reviewedByOf(d)})
+}
+
+// reviewedByOf is who wrote a decision; the deadline when there is none.
+func reviewedByOf(d campaignv1alpha1.ReviewDecision) string {
+	if d.ReviewedBy != "" {
+		return d.ReviewedBy
+	}
+	return campaignv1alpha1.SystemReviewer
 }

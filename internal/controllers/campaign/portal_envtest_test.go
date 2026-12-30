@@ -513,8 +513,8 @@ func applyAdmission(ctx context.Context, t *testing.T, cfg *rest.Config, manifes
 		}
 		n++
 	}
-	if n != 4 {
-		t.Fatalf("applied %d admission objects, want 2 policies and 2 bindings", n)
+	if n != 6 {
+		t.Fatalf("applied %d admission objects, want 3 policies and 3 bindings", n)
 	}
 }
 

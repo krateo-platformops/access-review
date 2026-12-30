@@ -103,6 +103,14 @@ func Setup(mgr ctrl.Manager, o option.SetupOptions) error {
 		return fmt.Errorf("failed to create event recorder: %w", err)
 	}
 
+	trail := newTrail(mgr.GetAPIReader(), mgr.GetClient(), nil, log, o.Lost, o.Unstored)
+	if o.Courier != nil {
+		trail.courier = o.Courier
+	}
+	if err := mgr.Add(trail); err != nil {
+		return fmt.Errorf("cannot add the sender of the audit records: %w", err)
+	}
+
 	r := reconciler.NewReconciler(mgr,
 		resource.ManagedKind(campaignv1alpha1.AccessReviewCampaignGroupVersionKind),
 		reconciler.WithExternalConnecter(&connector{
@@ -113,6 +121,7 @@ func Setup(mgr ctrl.Manager, o option.SetupOptions) error {
 			excluded: o.Excluded,
 			nsReader: mgr.GetAPIReader(),
 			rebind:   rebind,
+			trail:    trail,
 		}),
 		reconciler.WithPollInterval(o.Controller.PollInterval),
 		reconciler.WithPollIntervalHook(pollUntilDeadline(time.Now)),
@@ -136,6 +145,7 @@ type connector struct {
 	excluded *auditing.Excluded
 	nsReader client.Reader
 	rebind   rebindPolicy
+	trail    *trail
 }
 
 func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconciler.ExternalClient, error) {
@@ -154,6 +164,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		tracer:   otel.Tracer(tracerName),
 		now:      time.Now,
 		rebind:   c.rebind,
+		trail:    c.trail,
 	}, nil
 }
 
@@ -172,7 +183,7 @@ type external struct {
 	// records' preview key.
 	nsReader client.Reader
 	// decisionCauses is the cause_ref of the AccessReviewDecision in effect for each grant, by grant id, as the
-	// last reviewDecisions read found it (audit.go, causeFor).
+	// last reviewDecisions read found it (audit.go, decisionOf).
 	decisionCauses map[string]audit.CauseRef
 	// actedBindings is the binding each revoked grant was removed from, by grant id, as it was read before the write
 	// (its uid is what the decision record names, and the binding may be gone by the time the report closes).
@@ -184,6 +195,15 @@ type external struct {
 	// rebind: the roles the controller may bind, i.e. the bindings it may
 	// update (see revoke.go). The zero value allows none.
 	rebind rebindPolicy
+
+	// trail stores the audit records until they are sent. nil: they go to the pipeline at once.
+	trail *trail
+	// notes are the records of this reconcile that are not stored yet.
+	notes []note
+	// carried holds the grants whose revocation an earlier run announced and may have made.
+	carried map[string]bool
+	// decisions are the decisions in effect, by grant id, as the last reviewDecisions read found them.
+	decisions map[string]campaignv1alpha1.ReviewDecision
 }
 
 // span starts a reconcile span so that trace.SpanContextFromContext(ctx) is
@@ -214,11 +234,18 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	// counted: a deletion is not an unchanged reconcile.
 	if meta.WasDeleted(cr) {
 		cr.SetConditions(commonv1.Deleting())
+		exists := cr.Status.RemovalRecordedAt == nil
+		if !exists && e.trail != nil {
+			// The records are sent and that is written down: now the object that held them goes, before the campaign.
+			obj, err := e.trail.object(ctx, cr.Name)
+			exists = err == nil && obj != nil && obj.Spec.Campaign.UID == string(cr.UID) && !e.trail.leaves(string(cr.UID))
+		}
 		return reconciler.ExternalObservation{
-			ResourceExists:   cr.Status.RemovalRecordedAt == nil,
+			ResourceExists:   exists,
 			ResourceUpToDate: true,
 		}, nil
 	}
+	announced := e.summary(ctx, cr)
 
 	snapCM, grants, evCM, err := e.ownRecords(ctx, cr)
 	if errors.Is(err, errNameUsed) {
@@ -285,6 +312,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		cr.Status.Revoked = ptr.To(ev.Summary.Revoked)
 		cr.Status.NeedsPerson = ptr.To(len(cr.Status.ManualActions))
 		cr.SetConditions(commonv1.Available().WithMessage("campaign closed: evidence report emitted" + manualSuffix(len(cr.Status.ManualActions))))
+		if announced > 0 {
+			return reconciler.ExternalObservation{ResourceExists: true, Diff: "audit steps announced and not finished"}, nil
+		}
 		e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
@@ -346,6 +376,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 
 	cr.SetConditions(commonv1.Available().WithMessage(
 		fmt.Sprintf("in review: %d of %d grant(s) awaiting a decision", total-decided, total) + manual))
+	if announced > 0 {
+		return reconciler.ExternalObservation{ResourceExists: true, Diff: "audit steps announced and not finished"}, nil
+	}
 	e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
 	return reconciler.ExternalObservation{
 		ResourceExists:   true,
@@ -383,6 +416,21 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	if snapCM == nil {
 		return e.takeSnapshot(ctx, cr)
 	}
+	if e.tracked() {
+		// Steps an earlier run announced and did not finish: the ConfigMaps say what became of them.
+		if err := e.trail.resolve(ctx, auditCampaignOf(cr), false); err != nil {
+			e.log.Info("Announced audit steps cannot be settled yet", "error", err.Error())
+		}
+		e.trail.look(cr.Name)
+		evCM, err := e.getEvidence(ctx, cr)
+		if err != nil {
+			return err
+		}
+		if evCM != nil {
+			// Closed. A revocation announced before the close and not finished: the report says it was in effect.
+			return e.announceRevocations(ctx, cr, &revocationPlan{}, nil, false)
+		}
+	}
 
 	decisions, ignored, err := e.reviewDecisions(ctx, cr, grants)
 	if err != nil {
@@ -393,7 +441,13 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 
 	// Apply the pending revocations.
 	plan := e.planRevocations(ctx, cr, grants, decisions, expired)
+	if e.tracked() {
+		if err := e.announceRevocations(ctx, cr, plan, decisions, expired); err != nil {
+			return err
+		}
+	}
 	err = e.applyRevocations(ctx, cr, plan, decisions)
+	e.flush(ctx, cr)
 	e.excluded.Add(ctx, auditActionRevoke, auditing.ReasonAlreadyApplied, plan.alreadyApplied)
 	cr.Status.ManualActions = plan.manualActions()
 	cr.Status.NeedsPerson = ptr.To(len(cr.Status.ManualActions))
@@ -445,7 +499,8 @@ func manualActionsOf(ev *report.Evidence) []campaignv1alpha1.ManualAction {
 // kept by this deletion, so it is not recorded. Both are
 // read before anything is recorded: if either read fails, nothing is recorded
 // and the error makes the runtime retry, so a retry cannot record one twice.
-// Once recorded, status.removalRecordedAt is set (the runtime writes status
+// Where records are stored, the campaign then waits until all of them are sent (announce.go, end).
+// Once that is done, status.removalRecordedAt is set (the runtime writes status
 // after Delete) and the next Observe lets the finalizer go: exactly one
 // record per kept ConfigMap.
 func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
@@ -454,13 +509,29 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 		return errNotCampaign
 	}
 	if cr.Status.RemovalRecordedAt != nil {
-		return nil // already recorded
+		// Already recorded, and sent where records are stored.
+		if e.trail == nil {
+			return nil
+		}
+		if err := e.trail.remove(ctx, auditCampaignOf(cr)); err != nil {
+			if e.now().Sub(cr.Status.RemovalRecordedAt.Time) < removalLimit {
+				return err
+			}
+			// The campaign goes first, and the sender deletes the object when that works again.
+			e.log.Info("The AccessReviewAudit of a deleted campaign cannot be deleted yet", "error", err.Error())
+			e.trail.leave(string(cr.UID))
+			return nil
+		}
+		e.trail.forget(string(cr.UID))
+		return nil
 	}
 	ctx, sp := e.span(ctx, "campaign.remove")
 	defer sp.End()
 
 	var kept []*corev1.ConfigMap
-	for _, name := range []string{snapshotName(cr), evidenceName(cr)} {
+	var roles []string
+	for _, role := range []string{roleSnapshot, roleEvidence} {
+		name := cr.Name + "-" + role
 		cm := &corev1.ConfigMap{}
 		err := e.kube.Get(ctx, types.NamespacedName{Namespace: storageNamespace(cr), Name: name}, cm)
 		if apierrors.IsNotFound(err) {
@@ -473,8 +544,12 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			continue
 		}
 		kept = append(kept, cm)
+		roles = append(roles, role)
 	}
 
+	if err := e.end(ctx, cr, kept, roles); err != nil {
+		return err
+	}
 	what := "snapshot and evidence report kept for audit"
 	if len(kept) == 0 {
 		what = "it had no snapshot or evidence report of its own"
@@ -482,9 +557,6 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 	e.log.Info("AccessReviewCampaign removed, "+what, "campaign", cr.Name)
 	e.rec.Event(cr, plumbingevent.Normal(reasonCampaignRemoved, actionCloseCampaign,
 		fmt.Sprintf("campaign %q removed, %s", cr.Name, what)))
-	for _, cm := range kept {
-		e.emitKept(ctx, cr, cm)
-	}
 	cr.Status.RemovalRecordedAt = ptr.To(metav1.NewTime(e.now()))
 	return nil
 }
@@ -696,9 +768,16 @@ func (e *external) takeSnapshot(ctx context.Context, cr *campaignv1alpha1.Access
 	defer sp.End()
 
 	sum := contentSHA256(cm) // what is sent, before the apiserver touches the object
+	if e.tracked() {
+		e.emitConfigMap(ctx, cr, cm, roleSnapshot, "", 0, sum)
+		if err := e.announce(ctx, cr, time.Time{}); err != nil {
+			return fmt.Errorf("the snapshot waits until its audit step can be stored: %w", err)
+		}
+	}
+	defer e.flush(ctx, cr)
 	if err := e.kube.Create(ctx, cm); err != nil {
 		outcome, status := writeOutcome(err)
-		e.emitConfigMap(ctx, cr, cm, auditActionSnapshot, verbCreate, outcome, status, bodySnapshotFailed, sum)
+		e.emitConfigMap(ctx, cr, cm, roleSnapshot, outcome, status, sum)
 		return fmt.Errorf("cannot create snapshot configmap: %w", err)
 	}
 
@@ -709,7 +788,7 @@ func (e *external) takeSnapshot(ctx context.Context, cr *campaignv1alpha1.Access
 	// Trace-correlated OTLP audit event for the snapshot
 	// transition, emitted alongside the K8s Event and the immutable
 	// snapshot ConfigMap.
-	e.emitConfigMap(ctx, cr, cm, auditActionSnapshot, verbCreate, audit.OutcomeSuccess, 0, bodySnapshotRecorded, sum)
+	e.emitConfigMap(ctx, cr, cm, roleSnapshot, audit.OutcomeSuccess, 0, sum)
 	return nil
 }
 
@@ -914,9 +993,29 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	defer sp.End()
 
 	sum := contentSHA256(cm) // what is sent, before the apiserver touches the object
+	denied := plan.deniedByPolicy()
+	if e.tracked() {
+		// Everything the close says is stored before the report exists: the report is created once, and so are they.
+		e.emitConfigMap(ctx, cr, cm, roleEvidence, "", 0, sum)
+		for _, g := range ev.Grants {
+			if b, ok := denied[g.ID]; ok && g.Outcome == report.OutcomeManualActionRequired {
+				n := e.grantNote(ctx, b, g.GrantRecord, e.decisionOf(g), e.step(cr, campaignv1alpha1.AuditStepDenied, verbUpdate, "", 0))
+				e.notes = append(e.notes, n)
+				continue
+			}
+			// One announced for a close that did not happen, by a controller that could not change this binding.
+			e.notes = append(e.notes, note{drop: true, grant: &campaignv1alpha1.AuditGrant{ID: g.ID},
+				step: campaignv1alpha1.AuditStep{Step: campaignv1alpha1.AuditStepDenied}})
+		}
+		e.emitDecisions(ctx, cr, ev, "")
+		if err := e.announce(ctx, cr, time.Time{}); err != nil {
+			return fmt.Errorf("the close waits until its audit steps can be stored: %w", err)
+		}
+	}
+	defer e.flush(ctx, cr)
 	if err := e.kube.Create(ctx, cm); err != nil {
 		outcome, status := writeOutcome(err)
-		e.emitConfigMap(ctx, cr, cm, auditActionEvidence, verbCreate, outcome, status, bodyEvidenceFailed, sum)
+		e.emitConfigMap(ctx, cr, cm, roleEvidence, outcome, status, sum)
 		return fmt.Errorf("cannot create evidence configmap: %w", err)
 	}
 
@@ -932,7 +1031,6 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	// declined itself (the role is not rebindable) also get one audit record
 	// each: verb update, outcome denied. A revocation the apiserver refused
 	// was already recorded, as the failed update it was.
-	denied := plan.deniedByPolicy()
 	for _, g := range ev.Grants {
 		if g.Outcome != report.OutcomeManualActionRequired {
 			continue
@@ -941,18 +1039,18 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 			g.ID, g.SubjectKind, g.SubjectName, g.BindingKind, g.Namespace, g.Name, g.ManualActionReason)
 		e.rec.Event(cr, plumbingevent.Warning(reasonRevocationNeedsManualAction, actionRevokeGrant, errors.New(msg)))
 		if b, ok := denied[g.ID]; ok {
-			e.emitRevoke(ctx, cr, b, g.GrantRecord, verbUpdate, audit.OutcomeDenied, 0, bodyRevokeDenied)
+			e.emitRevoke(ctx, cr, b, g.GrantRecord, verbUpdate, audit.OutcomeDenied, 0)
 		}
 	}
 
 	// Trace-correlated OTLP audit event for the evidence
 	// report, which closes the campaign. The checksummed evidence
 	// ConfigMap is kept as-is; the audit stream is emitted alongside it.
-	e.emitConfigMap(ctx, cr, cm, auditActionEvidence, verbCreate, audit.OutcomeSuccess, 0, bodyEvidenceRecorded, sum)
+	e.emitConfigMap(ctx, cr, cm, roleEvidence, audit.OutcomeSuccess, 0, sum)
 
 	// One record per decided grant: the decision itself (keep or revoke, who, on whom), written once, at the
 	// close, because the evidence ConfigMap is created exactly once.
-	e.emitDecisions(ctx, cr, ev)
+	e.emitDecisions(ctx, cr, ev, audit.OutcomeSuccess)
 	return nil
 }
 

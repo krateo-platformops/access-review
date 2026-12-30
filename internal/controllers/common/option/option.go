@@ -31,6 +31,15 @@ type SetupOptions struct {
 	// trail. A nil counter counts nothing.
 	Excluded *auditing.Excluded
 
+	// Courier sends the stored audit records and says whether they were accepted. nil: audit records are off.
+	Courier *auditing.Courier
+
+	// Lost counts the audit records that are not sent again.
+	Lost *auditing.Lost
+
+	// Unstored counts the steps that could not be stored before the change they are about.
+	Unstored *auditing.Unstored
+
 	// RebindableClusterRoles: names of the ClusterRoles the controller holds
 	// RBAC `bind` on (chart values rbac.rebindableClusterRoles). Removing one
 	// subject from a binding that keeps other subjects is an update of the

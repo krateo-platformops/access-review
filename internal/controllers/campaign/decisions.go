@@ -59,7 +59,7 @@ func (e *external) olderDecisions(ctx context.Context, cr *campaignv1alpha1.Acce
 // lagging cache must not make an approved grant look undecided at a deadline with onExpiry=Revoke.
 func (e *external) reviewDecisions(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord) (map[string]campaignv1alpha1.ReviewDecision, []string, error) {
 	out := decisionsByID(cr)
-	// Which decision led to each grant's revocation, for the audit record (audit.go, causeFor): only a decision
+	// Which decision led to each grant's revocation, for the audit record (audit.go, decisionOf): only a decision
 	// that is an object has one. Rebuilt on every read, so a decision that stops counting stops being the cause.
 	e.decisionCauses = map[string]audit.CauseRef{}
 
@@ -101,6 +101,7 @@ func (e *external) reviewDecisions(ctx context.Context, cr *campaignv1alpha1.Acc
 		}
 		e.decisionCauses[g.ID] = decisionCauseOf(&d)
 	}
+	e.decisions = out
 	if len(ignored) > maxIgnored {
 		ignored = ignored[:maxIgnored]
 	}

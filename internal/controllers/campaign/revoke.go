@@ -409,9 +409,13 @@ func (e *external) applyRevocations(ctx context.Context, cr *campaignv1alpha1.Ac
 			if apierrors.IsForbidden(err) {
 				b.op = opManual
 				b.refusedByAPIServer = true
-				// First line only: the escalation-check message goes on to list
-				// every rule of the role, which does not belong in status.
-				msg, _, _ := strings.Cut(err.Error(), "\n")
+				// The apiserver's own words, first line only: the escalation-check message
+				// goes on to list every rule of the role, which does not belong in status.
+				text := err.Error()
+				if s := apierrors.APIStatus(nil); errors.As(err, &s) {
+					text = s.Status().Message
+				}
+				msg, _, _ := strings.Cut(text, "\n")
 				b.reason = fmt.Sprintf("the apiserver refused to update %s: %s Remove the subject from the binding by hand, or grant the controller bind on %s %q.",
 					b.ref(), strings.TrimSuffix(msg, ":"), b.roleRef.Kind, b.roleRef.Name)
 				e.log.Info("Revocation refused by the apiserver, left as a manual action", "binding", b.ref(), "error", err.Error())
@@ -442,15 +446,21 @@ func (e *external) deleteBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 	defer sp.End()
 
 	ref := refOf(b, b.obj.GetResourceVersion())
-	err := e.kube.Delete(ctx, b.obj)
+	// Only the binding as it was read: by now another one may have its name, or it may have another subject. The apiserver
+	// then answers with a conflict, and the next pass reads the binding again.
+	uid, version := b.obj.GetUID(), b.obj.GetResourceVersion()
+	err := e.kube.Delete(ctx, b.obj, client.Preconditions{UID: &uid, ResourceVersion: &version})
 	if apierrors.IsNotFound(err) {
+		for _, g := range b.grants {
+			e.notChanged(ctx, cr, ref, g, verbDelete)
+		}
 		e.excluded.Add(ctx, auditActionRevoke, auditing.ReasonAlreadyApplied, len(b.grants))
 		return nil
 	}
 	if err != nil {
 		outcome, status := writeOutcome(err)
 		for _, g := range b.grants {
-			e.emitRevoke(ctx, cr, ref, g, verbDelete, outcome, status, bodyRevokeFailed)
+			e.emitRevoke(ctx, cr, ref, g, verbDelete, outcome, status)
 		}
 		return fmt.Errorf("cannot delete %s: %w", b.ref(), err)
 	}
@@ -461,7 +471,7 @@ func (e *external) deleteBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 			"subject", g.SubjectKind+"/"+g.SubjectName)
 		e.rec.Event(cr, plumbingevent.Normal(reasonGrantRevoked, actionRevokeGrant, msg))
 		e.rememberBinding(g.ID, ref)
-		e.emitRevoke(ctx, cr, ref, g, verbDelete, audit.OutcomeSuccess, 0, bodyGrantRevoked)
+		e.emitRevoke(ctx, cr, ref, g, verbDelete, audit.OutcomeSuccess, 0)
 	}
 	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, b.grants)
 	return nil
@@ -486,7 +496,7 @@ func (e *external) updateBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 	if err := e.kube.Update(ctx, b.obj); err != nil {
 		outcome, status := writeOutcome(err)
 		for _, g := range b.grants {
-			e.emitRevoke(ctx, cr, ref, g, verbUpdate, outcome, status, bodyRevokeFailed)
+			e.emitRevoke(ctx, cr, ref, g, verbUpdate, outcome, status)
 		}
 		return fmt.Errorf("cannot update %s: %w", b.ref(), err)
 	}
@@ -497,7 +507,7 @@ func (e *external) updateBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 			"subject", g.SubjectKind+"/"+g.SubjectName)
 		e.rec.Event(cr, plumbingevent.Normal(reasonGrantRevoked, actionRevokeGrant, msg))
 		e.rememberBinding(g.ID, ref)
-		e.emitRevoke(ctx, cr, ref, g, verbUpdate, audit.OutcomeSuccess, 0, bodyGrantRevoked)
+		e.emitRevoke(ctx, cr, ref, g, verbUpdate, audit.OutcomeSuccess, 0)
 	}
 	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, b.grants)
 	return nil

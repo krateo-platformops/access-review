@@ -182,7 +182,7 @@ func TestDecideRecordSubjectKinds(t *testing.T) {
 		{GrantRecord: report.GrantRecord{ID: "g1", BindingKind: "RoleBinding", Namespace: sandboxNS, Name: "solo", SubjectKind: "ServiceAccount", SubjectNamespace: "ci", SubjectName: "builder"}, Decision: campaignv1alpha1.DecisionRevoke, ReviewedBy: campaignv1alpha1.SystemReviewer},
 		{GrantRecord: report.GrantRecord{ID: "g2", BindingKind: "RoleBinding", Namespace: sandboxNS, Name: "team", SubjectKind: "Group", SubjectName: "team"}, Decision: campaignv1alpha1.DecisionApprove, ReviewedBy: sentinelIdentity},
 	}}
-	f.e.emitDecisions(context.Background(), cr, ev)
+	f.e.emitDecisions(context.Background(), cr, ev, audit.OutcomeSuccess)
 	recs := decides(f.rec.Records())
 	if len(recs) != 2 {
 		t.Fatalf("%d records", len(recs))

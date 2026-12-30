@@ -724,9 +724,9 @@ func TestAuditDeniedRecordsCarryNoStatusCode(t *testing.T) {
 	// The emitters themselves, handed a status code with a denial.
 	ctx, sp := f.e.span(context.Background(), "probe")
 	f.e.emitRevoke(ctx, cr, bindingRef{kind: kindRoleBinding, namespace: sandboxNS, name: "locked", uid: "uid-locked"},
-		report.GrantRecord{SubjectKind: rbacv1.UserKind, SubjectName: sentinelAffected}, verbUpdate, audit.OutcomeDenied, 403, bodyRevokeDenied)
+		report.GrantRecord{SubjectKind: rbacv1.UserKind, SubjectName: sentinelAffected}, verbUpdate, audit.OutcomeDenied, 403)
 	f.e.emitConfigMap(ctx, cr, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: testStorageNS}},
-		auditActionSnapshot, verbCreate, audit.OutcomeDenied, 403, bodySnapshotFailed, "")
+		roleSnapshot, audit.OutcomeDenied, 403, "")
 	sp.End()
 	denied := 0
 	for _, r := range f.rec.Records() {

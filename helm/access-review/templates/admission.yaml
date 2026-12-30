@@ -15,6 +15,13 @@ unchanged from what the campaign already held, or its reviewedBy is the requeste
 Whether that requester is the reviewer ASSIGNED to the grant is not decided here: admission cannot read the
 campaign's snapshot. The controller applies a decision only when reviewedBy is the grant's assigned reviewer,
 and lists the others in status.ignoredDecisions.
+
+AccessReviewAudit (what the controller still has to send): written by the controller only.
+  - the controller's ServiceAccount is not subject to the policy, so it can never hold up a revocation;
+  - the garbage collector (admission.garbageCollectors) may delete, and may update the metadata: an orphan deletion of the
+    campaign removes the owner reference, and the campaign stays until that is done. It may not change the content or take
+    the controller's finalizer away;
+  - everybody else is refused create, update and delete, whatever their role.
 */}}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -81,5 +88,49 @@ metadata:
     {{- include "access-review.labels" . | nindent 4 }}
 spec:
   policyName: {{ include "access-review.name" . }}-campaign-decision-reviewer
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "access-review.name" . }}-audit-writer
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["accessreview.krateo.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["accessreviewaudits"]
+  matchConditions:
+    - name: not-the-controller
+      expression: >-
+        request.userInfo.username != {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "access-review.serviceAccountName" .) | toJson }}
+  variables:
+    - name: collector
+      expression: >-
+        request.userInfo.username in {{ .Values.admission.garbageCollectors | toJson }}
+  validations:
+    - expression: "variables.collector && request.operation != 'CREATE'"
+      message: an AccessReviewAudit is written by the access-review controller only
+      reason: Forbidden
+    - expression: >-
+        !variables.collector || request.operation != 'UPDATE' ||
+        (object.spec == oldObject.spec &&
+        (!oldObject.metadata.?finalizers.orValue([]).exists(f, f == 'accessreview.krateo.io/audit-records') ||
+        object.metadata.?finalizers.orValue([]).exists(f, f == 'accessreview.krateo.io/audit-records')))
+      message: the garbage collector may change neither the content nor the controller's finalizer
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "access-review.name" . }}-audit-writer
+  labels:
+    {{- include "access-review.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "access-review.name" . }}-audit-writer
   validationActions: ["Deny"]
 {{- end }}

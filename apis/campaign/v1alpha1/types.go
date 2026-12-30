@@ -296,6 +296,23 @@ type AccessReviewCampaignStatus struct {
 	// the deletion has nothing left to do and the finalizer comes off.
 	// +optional
 	RemovalRecordedAt *metav1.Time `json:"removalRecordedAt,omitempty"`
+
+	// Audit: how many audit records this campaign has. The records themselves are in the AccessReviewAudit of the same
+	// name. Absent when audit records are off.
+	// +optional
+	Audit *AuditSummary `json:"audit,omitempty"`
+}
+
+// An AuditSummary counts the audit records of a campaign.
+type AuditSummary struct {
+	// Stored: records in the campaign's AccessReviewAudit.
+	Stored int `json:"stored"`
+
+	// Sent: records the OTLP endpoint accepted.
+	Sent int `json:"sent"`
+
+	// NotStorable: records the controller holds in memory only, because the AccessReviewAudit could not be written.
+	NotStorable int `json:"notStorable"`
 }
 
 // +kubebuilder:object:root=true

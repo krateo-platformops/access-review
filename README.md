@@ -113,6 +113,41 @@ the image tag are all stamped from the release tag (`CHART_VERSION`
 placeholder, `release-tag.yaml`); the image is pushed with the same tag
 (`release-image.yaml`).
 
+### Uninstalling
+
+Deleting a campaign, and so its definition, waits for the controller, which first sends the audit records that are still
+stored. So delete the campaigns while the controller runs:
+
+```sh
+kubectl delete accessreviewcampaigns --all     # returns when every record is sent
+helm uninstall access-review -n krateo-system
+helm uninstall access-review-crds -n krateo-system   # keeps the definitions
+kubectl delete crd accessreviewcampaigns.accessreview.krateo.io accessreviewdecisions.accessreview.krateo.io accessreviewaudits.accessreview.krateo.io
+```
+
+If the first command does not return, `status` says what the campaign waits for. If there will be no endpoint any more, set
+`otel.auditLogs: false`: the waiting records are then dropped.
+
+**The controller was uninstalled first and a deletion hangs.** Install the controller again, with the same values. It sends
+what is waiting and lets everything go, within about five minutes even if the definitions are already being deleted. Then
+uninstall it.
+
+**Only as the last resort, when the controller is gone for good** and cannot be installed again, take its finalizers away by
+hand. The records that are still waiting are then lost. The admission rule has to be off first: while it is in force nobody
+but the controller can release an `AccessReviewAudit`, also when the controller is not running. `helm uninstall access-review`
+takes the rule away; if the chart stays installed, a platform administrator sets `admission.enabled: false`, which switches off
+the rule for decisions as well.
+
+<!-- by-hand -->
+```sh
+for kind in accessreviewcampaigns accessreviewaudits; do
+  for name in $(kubectl get "$kind" -o name); do
+    kubectl patch "$name" --type=merge -p '{"metadata":{"finalizers":null}}'
+  done
+done
+```
+<!-- end -->
+
 ### RBAC: the roles the controller may rebind
 
 Revoking the last subject of a binding deletes it, and a delete is not
@@ -224,12 +259,15 @@ has at most one decision and a second one is refused as already existing. The ti
 object's `creationTimestamp`.
 
 The reviewer is attested by the apiserver, not claimed by the browser. `admission.enabled` (default true,
-Kubernetes 1.30 or later) ships two `ValidatingAdmissionPolicy` objects with bindings:
+Kubernetes 1.30 or later) ships three `ValidatingAdmissionPolicy` objects with bindings:
 
 - an `AccessReviewDecision` is accepted only if `spec.reviewedBy` equals the authenticated requester's
   username (`request.userInfo.username`), it is named `<campaign>-<grantID>`, and it is never changed;
 - a decision written into a campaign (`spec.decisions`) is accepted only if it was already there or its
-  `reviewedBy` is the requester.
+  `reviewedBy` is the requester;
+- an `AccessReviewAudit` is written by the controller only. The cluster's garbage collector may delete it and change its
+  metadata, never its content; set `admission.garbageCollectors` if yours works under another username than the two
+  Kubernetes uses.
 
 Admission cannot read the campaign's snapshot, so the assigned reviewer is enforced by the controller: it
 applies a decision only when `reviewedBy` is the reviewer assigned to that grant (the snapshot's `reviewer`),
@@ -255,17 +293,37 @@ also switches traces on, so `otel.tracing` is not rendered as "false". The chart
 `extraEnv`, and its endpoint after it, so an `extraEnv` entry with only `HOST_IP`, or only an endpoint that uses
 `$(HOST_IP)`, works. Every record names the controller's version as `service.version` (also `--version`).
 
-**Delivery.** Records wait in memory and are sent in batches, about once a second; the controller's work never waits
-for them. An answer 429, 502, 503 or 504 is retried for up to 30 seconds. Any other failure, a refused connection
-included, is not retried, and a batch that was not accepted is not sent again. When the controller stops, on request or
-because it lost its lease, it sends what is still waiting, for at most 10 seconds, and logs how many records were not
-accepted. So run a collector that is reachable all the time, and alert on the counter below. A review does not depend on
-its records: the snapshot and the report ConfigMaps hold what was reviewed and decided. Each lost record is counted in
-`krateo_audit_records_lost_total{reason}` (`connection_refused`, `timeout`, `name_not_resolved`, `http_<status>`,
-`temporary_status`, `other`; records dropped by a full queue before an export are not counted), and the log says
-once every ten minutes that records were lost, with the reason and the number since the last notice (never the
-endpoint, headers or a record). Failed traces get their own sentence. The collector routes the records to
-`krateo_audit`.
+**Delivery.** The controller stores each record before it sends it, in the `AccessReviewAudit` of the campaign: first the step
+is stored, then the change is made, then the record is sent. A record therefore survives a restart, and an endpoint that is
+away for hours or days holds no review up. A failed request is repeated after 1 second, then after longer and longer waits, up
+to one minute; the log says at most once every ten minutes that records are waiting, and why.
+
+- **Twice.** A record can arrive twice, when the controller ends between the answer and its note of it. Both carry the same
+  `krateo.audit.request_id`. The time of a record is the time of its step, not of its sending. A record sent by a later
+  process than the one that made the step names no trace.
+- **Unknown.** When the controller ended between a change and its answer, and the subject is no longer in the binding, the
+  record says `krateo.audit.outcome` `unknown`.
+- **More than one attempt.** The first failed attempt at a revocation is stored; when it has been sent, the next one takes its
+  place. Attempts in between, and whatever follows when a revoked grant is given back, go out at once and are not stored; one that is
+  not accepted is counted and logged as lost. When the controller ends before such a record is sent, it is not sent again: the
+  stored step of that grant and the report still say what became of it.
+- **A refused record.** A record the endpoint refuses for its content (400, 413, 422 or a partial success) is not sent again,
+  and holds up no other. It is counted in `krateo_audit_records_lost_total{reason}` and logged.
+- **The store does not take the step.** The change waits and is tried again, but removing access does not wait forever: two
+  minutes after the first failed write of a campaign, or when the decision is ten minutes old, the campaign goes on and its
+  records are sent from memory. They are counted in `krateo_audit_steps_unstored_total` and in `status.audit.notStorable`.
+- **Deleting a campaign.** The campaign stays until all its records are accepted; the `Synced` condition says how many are
+  waiting. After five minutes it goes all the same if its records cannot be stored, or if its definition is being deleted; the
+  log and `krateo_audit_records_lost_total{reason="dropped"}` say how many were not sent.
+- **`otel.auditLogs: false`** drops the waiting records of **all** campaigns when the controller starts, with one warning for
+  each campaign that has their number. That is also the way to delete a campaign when there will be no endpoint any more.
+- `status.audit` has the counts: `stored`, `sent` and `notStorable`. They are renewed when the campaign is reconciled.
+
+Alert on a rate above zero of `krateo_audit_records_lost_total` and `krateo_audit_steps_unstored_total`. The reasons of the
+first are `dropped`, `rejected`, `http_<status>`, and for the few records sent without being stored also
+`connection_refused`, `timeout`, `name_not_resolved`, `temporary_status` and `other`. No log line has the endpoint, headers
+or a record. Failed traces get their own sentence. The collector routes the records to `krateo_audit`. A review does not
+depend on its records: the snapshot and the report ConfigMaps hold what was reviewed and decided.
 
 The decision of a review is recorded with the library's own fields, one `campaign.decide` record per decided grant, written
 once, when the evidence report closes the campaign: `krateo.audit.review.decision` (`keep` or `revoke`),
@@ -280,7 +338,7 @@ cause). A reviewer's comment is free text and stays in the evidence report; it i
 | `krateo.action` | write | verb | outcomes | body (closed set) |
 |---|---|---|---|---|
 | `campaign.snapshot` | create the snapshot ConfigMap | `create` | success, failure | `snapshot recorded`, `snapshot failed` |
-| `revoke.binding` | delete a binding, or remove subjects from it | `delete`, `update` | success, failure; `denied` (verb `update`) for a revocation the controller declines, the role not being rebindable, once at close | `grant revoked`, `grant revocation failed`, `denied: role not rebindable` |
+| `revoke.binding` | delete a binding, or remove subjects from it | `delete`, `update` | success, failure, unknown; `denied` (verb `update`) for a revocation the controller declines, the role not being rebindable, once at close | `grant revoked`, `grant revocation failed`, `grant revocation: outcome unknown`, `denied: role not rebindable` |
 | `campaign.evidence` | create the evidence ConfigMap, which closes the campaign | `create` | success, failure | `evidence report recorded`, `evidence report failed` |
 | `campaign.remove` | the campaign CR is deleted; the snapshot and evidence ConfigMaps are **kept** | `delete` | `denied`, `krateo.audit.denial_reason` `kept_resource_policy`, one per kept ConfigMap; no request sent, so no method or status | none: the reason is the key |
 

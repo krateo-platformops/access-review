@@ -130,8 +130,14 @@ portal:
 #   - an AccessReviewDecision may be created only with reviewedBy equal to the requester's username, named
 #     <campaign>-<grantID>, and is never updated;
 #   - a decision written into a campaign (spec.decisions) may be added or changed only with reviewedBy equal
-#     to the requester's username.
+#     to the requester's username;
+#   - an AccessReviewAudit, which holds audit records until they are sent, is written by the controller only.
 # Without it a reviewer could be claimed by whoever sends the request. Turn it off only where the cluster has
 # no ValidatingAdmissionPolicy API.
 admission:
   enabled: true
+  # The usernames the cluster's garbage collector works under. It may delete an AccessReviewAudit and change its
+  # metadata, never its content. Without the right name, deleting a campaign with --cascade=orphan does not finish.
+  garbageCollectors:
+    - system:serviceaccount:kube-system:generic-garbage-collector
+    - system:kube-controller-manager
