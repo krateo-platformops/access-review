@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
+	"github.com/krateo-platformops/provider-runtime/pkg/ratelimiter"
+	"k8s.io/client-go/util/workqueue"
 
 	"github.com/krateo-platformops/access-review/internal/auditing"
 	"github.com/krateo-platformops/audit"
@@ -16,6 +18,16 @@ type ControllerOptions struct {
 
 	// Timeout for each reconcile.
 	Timeout time.Duration
+
+	// MinErrorRetryInterval and MaxErrorRetryInterval bound the pause after a pass that failed.
+	MinErrorRetryInterval time.Duration
+	MaxErrorRetryInterval time.Duration
+}
+
+// GlobalLimit starts at most perSecond passes a second over all objects, with bursts of ten times that; what is more
+// waits its turn. It never grows with how often one object was reconciled.
+func GlobalLimit(perSecond int) workqueue.RateLimiter {
+	return ratelimiter.NewGlobal(perSecond)
 }
 
 // SetupOptions are passed to every controller Setup function.

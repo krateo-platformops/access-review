@@ -14,7 +14,6 @@ import (
 
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/meta"
-	"github.com/krateo-platformops/provider-runtime/pkg/ratelimiter"
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource"
 
@@ -130,11 +129,12 @@ func Setup(mgr ctrl.Manager, o option.SetupOptions) error {
 		reconciler.WithTimeout(o.Controller.Timeout),
 	)
 
+	opts, run := paced(name, r, o.Controller)
 	return ctrl.NewControllerManagedBy(mgr).
 		Named(name).
-		WithOptions(o.Controller.ForControllerRuntime()).
+		WithOptions(opts).
 		For(&campaignv1alpha1.AccessReviewCampaign{}).
-		Complete(ratelimiter.New(name, r, o.Controller.GlobalRateLimiter))
+		Complete(run)
 }
 
 type connector struct {
