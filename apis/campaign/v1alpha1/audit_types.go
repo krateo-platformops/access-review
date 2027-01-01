@@ -22,6 +22,8 @@ const (
 	AuditStepFailed = "failed"
 	// AuditStepDenied: the controller declined the change, the role not being rebindable.
 	AuditStepDenied = "denied"
+	// AuditStepHeld: the second look found the subject with the role after the revocation.
+	AuditStepHeld = "held"
 	// AuditStepDecided: the decision in effect when the campaign closed.
 	AuditStepDecided = "decided"
 )
@@ -49,7 +51,7 @@ type AuditCampaign struct {
 // An AuditStep is one record: something the controller did, when, and how it ended.
 type AuditStep struct {
 	// Step: what was done. Unique within its entry.
-	// +kubebuilder:validation:Enum=created;kept;revoked;refused;failed;denied;decided
+	// +kubebuilder:validation:Enum=created;kept;revoked;refused;failed;denied;held;decided
 	Step string `json:"step"`
 
 	// Time of the step, which is the time of its record however late it is sent.

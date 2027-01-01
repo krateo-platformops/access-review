@@ -48,6 +48,9 @@ spec:
       - valueKey: binding
         title: Granted by
         titleKey: app.access-reviews.grants-table.column-granted-by
+      - valueKey: managedBy
+        title: Managed by
+        titleKey: app.access-reviews.grants-table.column-managed-by
       - valueKey: reviewer
         title: Reviewer
         titleKey: app.access-reviews.grants-table.column-reviewer
@@ -143,6 +146,7 @@ spec:
                cell("subject"; .subject),
                cell("role"; .role),
                cell("binding"; .binding),
+               (if .managedBy == "" and .managedByKnown then kcell("managedBy"; "Not stated"; "app.access-reviews.grants-table.managed-by-not-stated") else cell("managedBy"; (.managedBy | dash)) end),
                cell("reviewer"; (.reviewer | dash))
 {{- if eq $kind "decided" }},
                (if (.decision == "Approve" or .decision == "Revoke") then kcell("decision"; .decision; "app.access-reviews.decision." + .decision) else cell("decision"; .decision) end),

@@ -20,7 +20,11 @@ THE REPORT. Once the campaign is Closed the controller has written an immutable 
 here like the snapshot, as the signed-in person. reportState says what the page may claim: none (not closed),
 ok (read, and the annotation equals the status), mismatch (read, but the two checksums differ or one is empty)
 or unreadable (closed, and the ConfigMap could not be read or parsed). The raw text of evidence.json is passed on
-untouched as reportPayload. The filter cannot hash it (jq has no sha256); see report.yaml for how it is shown. */}}
+untouched as reportPayload. The filter cannot hash it (jq has no sha256); see report.yaml for how it is shown.
+
+WHAT KEEPS A BINDING. The snapshot, the report and status.laterLook say for each binding what manages it, when the binding
+says so. `managers` lists them once each, with the words of portal.managedByHints on where a right they give is ended.
+In a review that runs they are those of all its grants; in a closed one, those of the rights that are still there. */}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:
@@ -76,8 +80,15 @@ spec:
       elif . == "ExpiredKept" then "Nobody decided: kept"
       elif . == "ExpiredRevoked" then "Nobody decided: revoked"
       elif . == "ManualActionRequired" then "Revoke not applied: needs a person"
+      elif . == "StillGranted" then "Still granted after the revocation"
+      elif . == "NotConfirmed" then "Revoked, not confirmed"
       elif . == "" then "Unknown" else . end;
     def subjectOf: ((.subjectKind | s) + " " + (.subjectName | s) + (if (.subjectNamespace // "") != "" then " (" + .subjectNamespace + ")" else "" end));
+    def manager: if type == "object" then ([(.by | s), (.detail | s)] | map(select(. != "")) | join(" ")) else "" end;
+    def bindingOf($kind): $kind + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s);
+    {{ .Values.portal.managedByHints | toJson }} as $hints
+    | def hint: (.by | s) as $by | (.detail | s) as $detail
+        | ([ $hints[] | select(.by == $by) | select((.detail // "") == "" or .detail == $detail) ] | sort_by((.detail // "") == "") | .[0]) // {};
     def row($d; $me; $inReview; $cname):
       ($d[.id] // {}) as $dec
       | { grantId: .id,
@@ -87,6 +98,8 @@ spec:
           scope: (if (.namespace // "") != "" then "in namespace " + .namespace else "cluster-wide" end),
           where: (if (.namespace // "") != "" then "namespace" else "cluster" end),
           namespace: ((.namespace // "") | s),
+          managedBy: (.managedBy | manager),
+          managedByKnown: ((.managedBy | type) == "object"),
           reviewer: (.reviewer | s),
           decision: (($dec.decision | s) | if . == "" then "Pending" else . end),
           reviewedBy: ($dec.reviewedBy | s),
@@ -123,8 +136,15 @@ spec:
     | ([ $eg[] | { grantId: (.id | s), subject: subjectOf, binding: ((.bindingKind | s) + " " + (if (.namespace // "") != "" then .namespace + "/" else "" end) + (.name | s)),
                    role: ((.roleRef.kind | s) + " " + (.roleRef.name | s)), reviewer: (.reviewer | s),
                    outcome: (.outcome | s | outcomeText), outcomeCode: (.outcome | s),
-                   reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s), comment: (.comment | s), reason: (.manualActionReason | s) } ]) as $reportRows
+                   reviewedBy: (.reviewedBy | s), reviewedAt: (.reviewedAt | s), comment: (.comment | s), reason: (.manualActionReason | s),
+                   heldThrough: (if .outcome != "StillGranted" then "" elif (.grantedBy | type) == "object" then (.grantedBy | bindingOf(.kind | s)) else bindingOf(.bindingKind | s) end),
+                   heldManager: (if .outcome != "StillGranted" then "" else ((.grantedBy // .) | .managedBy | manager) end) } ]) as $reportRows
     | ([ $g[], $eg[] ] | map({ key: (.id | s), value: subjectOf }) | from_entries) as $subjects
+    | ([ $eg[] | { key: (.id | s), value: ((.roleRef.kind | s) + " " + (.roleRef.name | s)) } ] | from_entries) as $roles
+    | ($c.status.laterLook // {}) as $later
+    | ([ (if $closed then (($eg[] | select(.outcome == "StillGranted") | (.grantedBy // .) | .managedBy), (($later.heldAgain // [])[] | .managedBy)) else ($g[] | .managedBy) end)
+         | select(manager != "") | { by: (.by | s), detail: (.detail | s) } ] | group_by([.by, .detail])
+         | map(.[0] + { count: length } | hint as $h | { manager: manager, count: .count, text: ($h.text | s), textKey: ($h.textKey | s) })) as $managers
     | { found: (($c.metadata.name // "") != ""),
         name: ($c.metadata.name | s),
         title: ((($c.spec.title | s) | select(. != "")) // ($c.metadata.name | s)),
@@ -143,6 +163,17 @@ spec:
         blocked: ($c.status.blockedReason | s),
         manualCount: (($c.status.manualActions // []) | length),
         manualRows: [ ($c.status.manualActions // [])[] | { grantId: (.grantID | s), subject: (($subjects[(.grantID | s)]) // (.grantID | s)), reason: (.reason | s) } ],
+        managers: $managers,
+        confirmAt: (if $closed then "" else ($c.status.confirmation.checkAfter | s) end),
+        confirmFailing: (if $closed then "" else ($c.status.confirmation.failingSince | s) end),
+        confirmMessage: (if $closed then "" else ($c.status.confirmation.message | s) end),
+        stillCount: ([ $eg[] | select(.outcome == "StillGranted") ] | length),
+        checkedAt: ($evObj.revocationCheck.checkedAt | s),
+        checkNote: ($evObj.revocationCheck.note | s),
+        laterAt: ($later.at | s),
+        laterMessage: ($later.message | s),
+        heldRows: [ ($later.heldAgain // [])[] | { grantId: (.grantID | s), subject: (($subjects[(.grantID | s)]) // (.grantID | s)), role: (($roles[(.grantID | s)]) // ""),
+                     since: (.since | s), through: bindingOf(.bindingKind | s), managedBy: (.managedBy | manager) } ],
         closed: $closed,
         reportState: $reportState,
         reportRows: $reportRows,
@@ -154,10 +185,12 @@ spec:
         reportCounts: (if ($evObj | type) != "object" then {} else
           ($evObj.summary // {}) as $m
           | { total: ($m.totalGrants | n), kept: ($m.kept | n), revoked: ($m.revoked | n), expiredKept: ($m.expiredKept | n),
-              expiredRevoked: ($m.expiredRevoked | n), manual: ($m.manualActionRequired | n) } end),
+              expiredRevoked: ($m.expiredRevoked | n), manual: ($m.manualActionRequired | n),
+              stillGranted: ($m.stillGranted | n), notConfirmed: ($m.notConfirmed | n) } end),
         reportSummary: (if ($evObj | type) != "object" then "" else
           ($evObj.summary // {}) as $m
           | ((($m.totalGrants | n) | tostring) + " grants: " + (($m.kept | n) | tostring) + " kept, " + (($m.revoked | n) | tostring) + " revoked, "
              + (($m.expiredKept | n) | tostring) + " undecided and kept, " + (($m.expiredRevoked | n) | tostring) + " undecided and revoked, "
-             + (($m.manualActionRequired | n) | tostring) + " need a person") end) }
+             + (($m.manualActionRequired | n) | tostring) + " need a person"
+             + (if ($evObj.revocationCheck | type) == "object" then ", " + (($m.stillGranted | n) | tostring) + " still granted, " + (($m.notConfirmed | n) | tostring) + " not confirmed" else "" end)) end) }
 {{- end }}

@@ -58,6 +58,11 @@ try:
         docs = [d for d in yaml.safe_load_all(open(RENDERED)) if d]
     else:
         docs = [d for d in yaml.safe_load_all(run("helm", "template", "ar", os.path.join(tmp, "c"), "-n", "krateo-system", "--set", "portal.enabled=true")) if d]
+    hints = os.path.join(tmp, "hints.yaml")
+    open(hints, "w").write(json.dumps({"portal": {"enabled": True, "managedByHints": [{"by": "kyverno", "text": "Ask who owns the policy."},
+        {"by": "kyverno", "detail": "team-readers", "text": 'Take the person "out" of the team\\ (x)', "textKey": "app.site.hint"}]}}))
+    hints_filter = next((d["spec"]["filter"] for d in yaml.safe_load_all(run("helm", "template", "ar", os.path.join(tmp, "c"), "-n", "krateo-system", "-f", hints))
+                         if d and d["kind"] == "RESTAction" and d["metadata"]["name"] == "access-review-detail"), None)
 finally:
     shutil.rmtree(tmp)
 
@@ -78,7 +83,7 @@ def strict(schema):
     return schema
 
 widgets = [d for d in docs if d["apiVersion"].startswith(GROUP)]
-check(len(widgets) == 16, f"sixteen widgets rendered (2 Flex, 2 PageHeader, 5 Table, 1 Form, 3 Alert, 2 Markdown, 1 Collapse; got {len(widgets)}): " + ", ".join(sorted(f'{d["kind"]}/{d["metadata"]["name"]}' for d in widgets)))
+check(len(widgets) == 23, f"twenty-three widgets rendered (2 Flex, 2 PageHeader, 7 Table, 1 Form, 7 Alert, 3 Markdown, 1 Collapse; got {len(widgets)}): " + ", ".join(sorted(f'{d["kind"]}/{d["metadata"]["name"]}' for d in widgets)))
 for d in widgets:
     key = (d["kind"], d["apiVersion"].split("/")[1])
     if key not in schemas:
@@ -491,6 +496,109 @@ for label, dd2 in (("every outcome", read_closed()), ("an outcome the report doe
     check(unkeyed(oc, {"outcome"}) == [], f"outcomes ({label}): every outcome is keyed")
 check(len({c["stringValueKey"] for c in cells_of(md["access-review-outcomes"], read_closed()) if c["valueKey"] == "outcome"}) == 5, "outcomes: the five outcomes of the report have five keys")
 
+# --- WHETHER A REVOCATION LASTS ---
+# The fixture is a report of an earlier version (no revocationCheck, no managedBy): all the above is how it reads, unchanged.
+check(not any(i in page(read_closed()) for i in ("check-note", "still-alert", "held-alert", "managers")), "a report of an earlier version says nothing about a second look")
+TOOL, NOTE = {"by": "kyverno", "detail": "team-readers"}, "what was checked"
+def looked(still=True, unread=False):
+    e = json.loads(payload_text)
+    g = {x["id"]: x for x in e["grants"]}
+    for x in g.values():
+        x["managedBy"] = {}
+    e["revocationCheck"] = {"checkedAt": "2030-02-01T00:05:00Z", "note": NOTE}
+    if still:
+        g["g2"].update(outcome="StillGranted", managedBy=TOOL)
+        g["g4"].update(outcome="StillGranted", grantedBy={"kind": "ClusterRoleBinding", "name": "everywhere"})
+        e["summary"].update(revoked=0, expiredRevoked=0, stillGranted=2)
+    if unread:
+        g["g2"].update(outcome="NotConfirmed")
+        e["summary"].update(revoked=0, notConfirmed=1)
+        e["revocationCheck"]["unread"] = "cannot list"
+    text = json.dumps(e, indent=2)
+    s_ = hashlib.sha256(text.encode()).hexdigest()
+    return {"metadata": {"annotations": {"accessreview.krateo.io/sha256": s_}}, "data": {"evidence.json": text}}, s_
+def read_looked(later=None, **kw):
+    ev_, s_ = looked(**kw)
+    c = closed_campaign(status_sha=s_, manual=False)
+    if later:
+        c["status"]["laterLook"] = later
+    return read_closed(c, evidence=ev_)
+def keyed_cells(label, table, dd_):
+    cs = cells_of(table, dd_)
+    for c in cs:
+        if c.get("stringValueKey"):
+            same(f"{label} {c['valueKey']}", c["stringValue"], c["stringValueKey"], c.get("stringValueParams"))
+    return cs
+clean, still, unread = read_looked(still=False), read_looked(), read_looked(still=False, unread=True)
+check(page(clean) == ["header", "outcomes", "check-note", "report-info", "report-collapse"], "checked, all gone: the note on the check, and no warning")
+check(page(still) == ["header", "still-alert", "managers", "outcomes", "check-note", "report-info", "report-collapse"], "still granted: the warning, what manages it, the outcomes")
+check(still["reportState"] == "ok" and still["reportSummary"].endswith("0 revoked, 1 undecided and kept, 0 undecided and revoked, 1 need a person, 2 still granted, 0 not confirmed"), "a right that is still granted is not in the number of revoked ones")
+for label, x in (("all gone", clean), ("still granted", still), ("not confirmed", unread)):
+    fields(f"header ({label})", head(x), ["title", "subtitle"])
+    fields(f"report info ({label})", evaluate(inf, x), ["markdown"])
+    fields(f"check note ({label})", evaluate(md["access-review-check-note"], x), ["markdown"])
+    keyed_cells(f"outcomes ({label})", md["access-review-outcomes"], x)
+short = read_closed(dict(closed_campaign(ref=False, manual=False)), evidence=looked()[0])
+fields("report info (checked, no report object named)", evaluate(inf, short), ["markdown"])
+one_still = json.loads(json.dumps(still)); one_still["stillCount"] = 1
+for x in (still, one_still):
+    fields("still alert", evaluate(md["access-review-still-alert"], x), ["title", "description"])
+reasons = {r[0]["stringValue"]: [c for c in r if c["valueKey"] == "reason"][0]["stringValue"] for r in evaluate(md["access-review-outcomes"], still)["dataSource"]}
+check("Still granted through RoleBinding team-a/rb-g2, managed by kyverno team-readers." in reasons.values() and "Still granted through ClusterRoleBinding everywhere." in reasons.values(), "the outcome says through which binding, and what manages it when that is known")
+check([(m["manager"], m["count"], m["text"]) for m in still["managers"]] == [("kyverno team-readers", 1, "")], "what manages a right that is still there is listed")
+check("not checked" in evaluate(md["access-review-check-note"], clean)["markdown"].lower() and "2030-02-01T00:05:00Z" in evaluate(md["access-review-check-note"], clean)["markdown"], "the note says when it was checked and what was not")
+
+# held again after the close
+entry = lambda i, **kw: dict({"grantID": i, "since": "2030-02-03T10:00:00Z", "bindingKind": "RoleBinding", "namespace": "team-a", "name": "rb-" + i}, **kw)
+none_again = read_looked(still=False, later={"at": "2030-02-02T00:00:00Z"})
+one_again = read_looked(still=False, later={"at": "2030-02-04T00:00:00Z", "heldAgain": [entry("g4", managedBy=TOOL)]})
+two_again = read_looked(still=False, later={"at": "2030-02-04T00:00:00Z", "heldAgain": [entry("g4", managedBy=TOOL), entry("g2")]})
+check("held-alert" not in page(none_again) and "0 revoked rights are held again" in evaluate(md["access-review-check-note"], none_again)["markdown"], "looked again, nothing is held: one line, no alert")
+check(page(two_again) == ["header", "held-alert", "held-again", "managers", "outcomes", "check-note", "report-info", "report-collapse"], "held again: an information, the table, what manages it")
+for x in (none_again, one_again, two_again):
+    fields("check note (looked again)", evaluate(md["access-review-check-note"], x), ["markdown"])
+for x in (one_again, two_again):
+    a_ = evaluate(md["access-review-held-alert"], x)
+    fields("held alert", a_, ["title", "description"])
+    check(a_["type"] == "info" and "fail" not in (a_["title"] + a_["description"]).lower(), "held again is said neutrally: it can be wanted")
+hc = keyed_cells("held again", md["access-review-held-again"], two_again)
+check([c["stringValue"] for c in hc if c["valueKey"] == "subject"][0] == "User gina" and "2030-02-03T10:00:00Z" in [c["stringValue"] for c in hc] and [c["stringValue"] for c in hc if c["valueKey"] == "managedBy"] == ["kyverno team-readers", "Not stated"], "held again: who, since when, and what manages the binding or that it does not say")
+check(two_again["reportSummary"] == clean["reportSummary"], "what is held again changes nothing in the report")
+
+# before the decision: what manages a binding, and where a right it gives is ended
+g_old = json.loads(json.dumps(grants))
+g_new = json.loads(json.dumps(grants)); g_new[0]["managedBy"] = TOOL; g_new[1]["managedBy"] = {}
+snap_new = {"data": {"grants.json": json.dumps(g_new)}}
+open_new, open_old = read("carol", snapshot=snap_new), read("carol")
+check(page(open_new) == ["header", "managers-alert", "managers", "pending"] and page(open_old) == ["header", "pending"], "a review with a managed binding says so before the decision; one of an earlier version is unchanged")
+pc = keyed_cells("pending", md["access-review-grants-pending"], open_new)
+check([c["stringValue"] for c in pc if c["valueKey"] == "managedBy"] == ["kyverno team-readers", "Not stated"], "each grant says what manages its binding, or that the binding does not say")
+check([c["stringValue"] for c in cells_of(md["access-review-grants-pending"], open_old) if c["valueKey"] == "managedBy"] == ["—", "—"], "a snapshot of an earlier version does not know it: a dash, not 'Not stated'")
+fields("managers alert", evaluate(md["access-review-managers-alert"], open_new), ["title", "description"])
+keyed_cells("managers", md["access-review-managers"], open_new)
+check(hints_filter is not None, "the chart renders with hints for two policies and a tool")
+def hinted(*managed):
+    gs = [dict(grants[0], id=f"h{n}", managedBy=m) for n, m in enumerate(managed)]
+    return jq(hints_filter, {"campaign": campaign("InReview"), "decisions": {"items": []}, "snapshot": {"data": {"grants.json": json.dumps(gs)}}, "username": "carol"})
+ms = {m["manager"]: m for m in hinted(TOOL, TOOL, {"by": "kyverno", "detail": "other"}, {"by": "Helm", "detail": "rel"}, {})["managers"]}
+check(set(ms) == {"kyverno team-readers", "kyverno other", "Helm rel"} and ms["kyverno team-readers"]["count"] == 2, "each tool once, with the number of its rights; a binding that says nothing is not one")
+check(ms["kyverno team-readers"]["text"] == 'Take the person "out" of the team\\ (x)' and ms["kyverno team-readers"]["textKey"] == "app.site.hint", "the words for this very policy win, as written")
+check(ms["kyverno other"]["text"] == "Ask who owns the policy." and ms["kyverno other"]["textKey"] == "" and ms["Helm rel"]["text"] == "", "then the words for the tool, then none")
+hcells = cells_of(md["access-review-managers"], hinted(TOOL, {"by": "kyverno", "detail": "other"}))
+check([(c["stringValue"], c.get("stringValueKey", "")) for c in hcells if c["valueKey"] == "hint"] == [("Ask who owns the policy.", ""), ('Take the person "out" of the team\\ (x)', "app.site.hint")], "the table shows the configured words, with their key when one is given")
+
+# all decided, waiting for the second look
+def waiting(**kw):
+    c = campaign("InReview"); c["status"]["confirmation"] = dict({"checkAfter": "2030-01-01T00:05:00Z"}, **kw)
+    return read("carol", camp=c, decs=[decision("g1", "carol"), decision("g2", "erin")])
+w1, w2 = waiting(), waiting(failingSince="2030-01-01T00:05:00Z", message="cannot list rolebindings")
+check(page(w1) == ["header", "confirm-alert", "decided"], "all decided, waiting: the page says so")
+for x in (w1, w2):
+    fields("confirm alert", evaluate(md["access-review-confirm-alert"], x), ["title", "description"])
+check("cannot list rolebindings" in evaluate(md["access-review-confirm-alert"], w2)["description"], "when the bindings cannot be read, the page says why")
+np2 = jq(ra["access-reviews"]["spec"]["filter"], {"campaigns": {"items": [{"metadata": {"name": "a"}, "spec": {}, "status": {"phase": "Closed", "revoked": 2, "needsPerson": 1, "stillGranted": 2, "notConfirmed": 3}}]}})["campaigns"]
+check(np2[0]["needsPerson"] == 6 and np2[0]["revoked"] == 2, "the list counts what is still granted or not confirmed among those that need a person")
+
 # every key is reached: the static ones in the widgets, the rest by the cases above
 def static_keys(node):
     out = set()
@@ -507,8 +615,8 @@ static = set()
 for w in widgets:
     static |= static_keys(w["spec"].get("widgetData") or {})
 static |= {v for w in widgets if w["kind"] == "Flex" for k, v in w["metadata"].get("annotations", {}).items() if k.endswith("-key") and v.startswith("app.access-reviews.")}
-forms = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced"}
-check(len(forms & reached) == 1, f"the report line is rendered in exactly one of its two forms ({sorted(forms & reached)})")
+forms = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced", "app.access-reviews.report.info-plain-checked", "app.access-reviews.report.info-fenced-checked"}
+check({k.split(".info-")[1].split("-")[0] for k in forms & reached} == {EXPECT_FORM} and len(forms & reached) == 2, f"the report line is rendered in exactly one of its two forms ({sorted(forms & reached)})")
 reached |= forms
 check(set(en) == static | reached, f"every catalog text is reached, by a widget or by one of the cases above (unreached: {sorted(set(en) - static - reached)[:4]}, not in the catalog: {sorted((static | reached) - set(en))[:4]})")
 

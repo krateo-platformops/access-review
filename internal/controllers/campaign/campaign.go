@@ -47,6 +47,10 @@ const (
 
 	reasonRevocationNeedsManualAction plumbingevent.Reason = "RevocationNeedsManualAction"
 
+	// The second look found a grant to revoke still granted; a later one, a revoked grant held again.
+	reasonStillGranted plumbingevent.Reason = "AccessStillGranted"
+	reasonHeldAgain    plumbingevent.Reason = "AccessHeldAgain"
+
 	// The review is too large for its report to be recorded: refused when the snapshot would be taken, or, for a
 	// campaign that was already running, when the finished report does not fit.
 	reasonReviewTooLarge plumbingevent.Reason = "ReviewTooLarge"
@@ -58,6 +62,7 @@ const (
 	actionSnapshotGrants plumbingevent.Action = "SnapshotGrants"
 	actionRevokeGrant    plumbingevent.Action = "RevokeGrant"
 	actionCloseCampaign  plumbingevent.Action = "CloseCampaign"
+	actionLookAgain      plumbingevent.Action = "LookAgain"
 )
 
 // Logical audit actions (krateo.action attribute) for the OTLP audit stream,
@@ -121,9 +126,14 @@ func Setup(mgr ctrl.Manager, o option.SetupOptions) error {
 			nsReader: mgr.GetAPIReader(),
 			rebind:   rebind,
 			trail:    trail,
+			lasting: lasting{
+				confirmAfter: o.ConfirmAfter,
+				laterPeriod:  o.LaterLookPeriod,
+				detailKeys:   o.ManagedByDetailKeys,
+			},
 		}),
 		reconciler.WithPollInterval(o.Controller.PollInterval),
-		reconciler.WithPollIntervalHook(pollUntilDeadline(time.Now)),
+		reconciler.WithPollIntervalHook(pollUntilDue(time.Now)),
 		reconciler.WithLogger(log),
 		reconciler.WithRecorder(plumbingevent.NewAPIRecorder(recorder)),
 		reconciler.WithTimeout(o.Controller.Timeout),
@@ -146,6 +156,7 @@ type connector struct {
 	nsReader client.Reader
 	rebind   rebindPolicy
 	trail    *trail
+	lasting  lasting
 }
 
 func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconciler.ExternalClient, error) {
@@ -165,6 +176,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		now:      time.Now,
 		rebind:   c.rebind,
 		trail:    c.trail,
+		lasting:  c.lasting,
 	}, nil
 }
 
@@ -195,6 +207,8 @@ type external struct {
 	// rebind: the roles the controller may bind, i.e. the bindings it may
 	// update (see revoke.go). The zero value allows none.
 	rebind rebindPolicy
+	// lasting: when revoked grants are looked at again (lasting.go).
+	lasting lasting
 
 	// trail stores the audit records until they are sent. nil: they go to the pipeline at once.
 	trail *trail
@@ -311,6 +325,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		// The report's own count: a revocation left to a person is not in it.
 		cr.Status.Revoked = ptr.To(ev.Summary.Revoked)
 		cr.Status.NeedsPerson = ptr.To(len(cr.Status.ManualActions))
+		cr.Status.Confirmation, cr.Status.StillGranted, cr.Status.NotConfirmed = nil, nil, nil
+		if ev.RevocationCheck != nil {
+			cr.Status.StillGranted, cr.Status.NotConfirmed = ptr.To(ev.Summary.StillGranted), ptr.To(ev.Summary.NotConfirmed)
+		}
+		e.lookLater(ctx, cr, ev, evCM.CreationTimestamp.Time)
 		cr.SetConditions(commonv1.Available().WithMessage("campaign closed: evidence report emitted" + manualSuffix(len(cr.Status.ManualActions))))
 		if announced > 0 {
 			return reconciler.ExternalObservation{ResourceExists: true, Diff: "audit steps announced and not finished"}, nil
@@ -362,6 +381,14 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}
 
 	if decided == total || expired {
+		if e.waitsForLook(cr, toConfirm(cr, grants, decisions, expired, plan)) {
+			cr.SetConditions(commonv1.Unavailable().WithMessage(waitMessage(cr) + manual))
+			if announced > 0 {
+				return reconciler.ExternalObservation{ResourceExists: true, Diff: "audit steps announced and not finished"}, nil
+			}
+			e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
+			return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
+		}
 		msg := "review complete: evidence report pending"
 		if cr.Status.BlockedReason != "" {
 			msg = "review complete: evidence report cannot be recorded, " + cr.Status.BlockedReason
@@ -396,7 +423,8 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 // Update performs the next campaign step: take the snapshot of the
 // grants-in-scope, apply the pending revocations (revoke = delete the
 // RoleBinding grant) and, once every grant is decided or the deadline
-// expired, emit the evidence report.
+// expired, look at the revoked grants a second time (lasting.go) and emit
+// the evidence report.
 //
 // Every revocation is attempted, whatever happened to the others, and the
 // errors are aggregated. Revocations the controller may not apply (see
@@ -464,7 +492,16 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 		}
 	}
 	if allDecided || expired {
-		return e.emitEvidence(ctx, cr, grants, decisions, expired, plan)
+		revoked := toConfirm(cr, grants, decisions, expired, plan)
+		if e.waitsForLook(cr, revoked) {
+			cr.SetConditions(commonv1.Unavailable().WithMessage(waitMessage(cr) + manualSuffix(len(cr.Status.ManualActions))))
+			return nil
+		}
+		l, err := e.confirm(ctx, cr, revoked)
+		if err != nil {
+			return err
+		}
+		return e.emitEvidence(ctx, cr, grants, decisions, expired, plan, l)
 	}
 	return nil
 }
@@ -635,6 +672,7 @@ func (e *external) nameUsed(ctx context.Context, cr *campaignv1alpha1.AccessRevi
 	st.EvidenceRef, st.EvidenceSHA256, st.ClosedAt = nil, "", nil
 	st.TotalGrants, st.Decided, st.Approved, st.Pending, st.Revoked, st.NeedsPerson = nil, nil, nil, nil, nil, nil
 	st.ManualActions, st.IgnoredDecisions = nil, nil
+	st.Confirmation, st.StillGranted, st.NotConfirmed, st.LaterLook = nil, nil, nil, nil
 	cr.SetConditions(commonv1.Unavailable().WithMessage("campaign open: " + nameUsedReason))
 	e.excluded.Add(ctx, auditing.ActionReconcile, auditing.ReasonUnchanged, 1)
 	return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}
@@ -674,22 +712,31 @@ func (e *external) getEvidence(ctx context.Context, cr *campaignv1alpha1.AccessR
 	return cm, nil
 }
 
-// pollUntilDeadline is the poll interval hook: a campaign whose deadline falls before its next pass is looked
-// at one second after the deadline, so that a review with onExpiry closes when its deadline is over and not
-// up to a poll interval later. The poll interval stays when there is no deadline, when it has passed, or when
+// pollUntilDue is the poll interval hook: a campaign whose deadline, or whose second look at the revoked grants, falls
+// before its next pass is looked at one second after it, so that a review closes when its time has come and not
+// up to a poll interval later. The poll interval stays when there is no such time, when it has passed, or when
 // it is further away than the interval. The closing itself still compares with the clock (expired), and the
 // result is never zero or negative, which would reconcile in a loop.
-func pollUntilDeadline(now func() time.Time) reconciler.PollIntervalHook {
+func pollUntilDue(now func() time.Time) reconciler.PollIntervalHook {
 	return func(mg resource.Managed, poll time.Duration) time.Duration {
 		cr, ok := mg.(*campaignv1alpha1.AccessReviewCampaign)
-		if !ok || cr.Spec.Deadline == nil {
+		if !ok {
 			return poll
 		}
-		until := cr.Spec.Deadline.Sub(now())
-		if until <= 0 || until >= poll {
-			return poll
+		due := []*metav1.Time{cr.Spec.Deadline}
+		if c := cr.Status.Confirmation; c != nil {
+			due = append(due, c.CheckAfter)
 		}
-		return until + time.Second
+		next := poll
+		for _, t := range due {
+			if t == nil {
+				continue
+			}
+			if until := t.Sub(now()); until > 0 && until < poll {
+				next = min(next, until+time.Second)
+			}
+		}
+		return next
 	}
 }
 
@@ -831,7 +878,7 @@ func (e *external) listGrants(ctx context.Context, cr *campaignv1alpha1.AccessRe
 		}
 		for i := range rbs.Items {
 			rb := &rbs.Items[i]
-			out = append(out, grantsOf(kindRoleBinding, rb.Namespace, rb.Name, rb.RoleRef, rb.Subjects, wanted)...)
+			out = append(out, grantsOf(kindRoleBinding, rb, e.lasting.managedBy(rb), rb.RoleRef, rb.Subjects, wanted)...)
 		}
 	}
 
@@ -842,15 +889,16 @@ func (e *external) listGrants(ctx context.Context, cr *campaignv1alpha1.AccessRe
 		}
 		for i := range crbs.Items {
 			crb := &crbs.Items[i]
-			out = append(out, grantsOf(kindClusterRoleBinding, "", crb.Name, crb.RoleRef, crb.Subjects, wanted)...)
+			out = append(out, grantsOf(kindClusterRoleBinding, crb, e.lasting.managedBy(crb), crb.RoleRef, crb.Subjects, wanted)...)
 		}
 	}
 
 	return out, nil
 }
 
-func grantsOf(bindingKind, namespace, name string, roleRef rbacv1.RoleRef, subjects []rbacv1.Subject, wanted map[string]bool) []report.GrantRecord {
+func grantsOf(bindingKind string, binding client.Object, managedBy *report.ManagedBy, roleRef rbacv1.RoleRef, subjects []rbacv1.Subject, wanted map[string]bool) []report.GrantRecord {
 	out := []report.GrantRecord{}
+	namespace, name := binding.GetNamespace(), binding.GetName()
 	for _, s := range subjects {
 		if !wanted[s.Kind] {
 			continue
@@ -868,6 +916,7 @@ func grantsOf(bindingKind, namespace, name string, roleRef rbacv1.RoleRef, subje
 			SubjectKind:      s.Kind,
 			SubjectName:      s.Name,
 			SubjectNamespace: s.Namespace,
+			ManagedBy:        managedBy,
 		})
 	}
 	return out
@@ -944,7 +993,7 @@ func bindingResource(bindingKind string) string {
 
 // emitEvidence builds the report and persists it as
 // a checksummed ConfigMap; its creation closes the campaign.
-func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, plan *revocationPlan) error {
+func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, grants []report.GrantRecord, decisions map[string]campaignv1alpha1.ReviewDecision, expired bool, plan *revocationPlan, l *look) error {
 	existing, err := e.getEvidence(ctx, cr)
 	if err != nil {
 		return err
@@ -955,6 +1004,7 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	}
 
 	ev := buildEvidence(cr, grants, decisions, expired, e.now(), plan.manualReasons())
+	judge(ev, l)
 	payload, sha, err := ev.Marshal()
 	if err != nil {
 		return fmt.Errorf("cannot serialize evidence report: %w", err)
@@ -998,6 +1048,12 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 		// Everything the close says is stored before the report exists: the report is created once, and so are they.
 		e.emitConfigMap(ctx, cr, cm, roleEvidence, "", 0, sum)
 		for _, g := range ev.Grants {
+			if g.Outcome == report.OutcomeStillGranted {
+				e.record(ctx, cr, e.heldNote(ctx, cr, g, ""))
+			} else {
+				e.notes = append(e.notes, note{drop: true, grant: &campaignv1alpha1.AuditGrant{ID: g.ID},
+					step: campaignv1alpha1.AuditStep{Step: campaignv1alpha1.AuditStepHeld}})
+			}
 			if b, ok := denied[g.ID]; ok && g.Outcome == report.OutcomeManualActionRequired {
 				n := e.grantNote(ctx, b, g.GrantRecord, e.decisionOf(g), e.step(cr, campaignv1alpha1.AuditStepDenied, verbUpdate, "", 0))
 				e.notes = append(e.notes, n)
@@ -1023,8 +1079,21 @@ func (e *external) emitEvidence(ctx context.Context, cr *campaignv1alpha1.Access
 	e.rec.Event(cr, plumbingevent.Normal(reasonEvidenceEmitted, actionCloseCampaign,
 		fmt.Sprintf("evidence report emitted to ConfigMap %s/%s (sha256 %s)", cm.Namespace, cm.Name, sha)))
 	e.rec.Event(cr, plumbingevent.Normal(reasonCampaignClosed, actionCloseCampaign,
-		fmt.Sprintf("campaign closed: %d kept, %d revoked, %d expired-kept, %d expired-revoked, %d need manual action",
-			ev.Summary.Kept, ev.Summary.Revoked, ev.Summary.ExpiredKept, ev.Summary.ExpiredRevoked, ev.Summary.ManualActionRequired)))
+		fmt.Sprintf("campaign closed: %d kept, %d revoked, %d expired-kept, %d expired-revoked, %d need manual action, %d still granted, %d not confirmed",
+			ev.Summary.Kept, ev.Summary.Revoked, ev.Summary.ExpiredKept, ev.Summary.ExpiredRevoked, ev.Summary.ManualActionRequired,
+			ev.Summary.StillGranted, ev.Summary.NotConfirmed)))
+
+	// One warning event and one audit record for each grant that the second look found.
+	for _, g := range ev.Grants {
+		if g.Outcome != report.OutcomeStillGranted {
+			continue
+		}
+		h := l.held[g.ID]
+		e.rec.Event(cr, plumbingevent.Warning(reasonStillGranted, actionLookAgain,
+			fmt.Errorf("grant %s (%s %q, role %s) was to be revoked and is still granted through %s%s",
+				g.ID, g.SubjectKind, g.SubjectName, g.RoleRef.Name, h, keptBy(h.managedBy))))
+		e.record(ctx, cr, e.heldNote(ctx, cr, g, audit.OutcomeFailure))
+	}
 
 	// Revocations left to a human: one warning event each, emitted once (the
 	// evidence ConfigMap is created exactly once). The ones the controller

@@ -77,7 +77,7 @@ func upstreamErr(gr schema.GroupResource, name string) error {
 var bodies = map[string]bool{
 	bodySnapshotRecorded: true, bodySnapshotFailed: true,
 	bodyEvidenceRecorded: true, bodyEvidenceFailed: true,
-	bodyGrantRevoked: true, bodyRevokeFailed: true, bodyRevokeDenied: true,
+	bodyGrantRevoked: true, bodyRevokeFailed: true, bodyRevokeDenied: true, bodyGrantHeld: true,
 	"": true, // the kept deletion: the reason is krateo.audit.denial_reason, not the body
 }
 

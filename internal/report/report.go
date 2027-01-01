@@ -41,7 +41,64 @@ const (
 	// the subject means updating a binding whose role the controller may not
 	// bind. The grant is still live; ManualActionReason says what to do.
 	OutcomeManualActionRequired = "ManualActionRequired"
+
+	// OutcomeStillGranted: the second look, made before the report, found
+	// the subject with the same role in the same place, through the binding
+	// that was reviewed or through another one (GrantedBy).
+	OutcomeStillGranted = "StillGranted"
+
+	// OutcomeNotConfirmed: the grant was revoked, and the second look could
+	// not read whether the subject still has the role.
+	OutcomeNotConfirmed = "NotConfirmed"
 )
+
+// RevocationNote says what "Revoked" means in the report. The portal page shows the same words.
+const RevocationNote = "For every revoked grant it was checked that the user, group or service account no longer has the same role in the same place, " +
+	"through this binding or another one. Not checked: access through a group, and access through other roles."
+
+// Length limits of what is copied from a binding's labels and annotations.
+const (
+	maxManagedBy       = 63
+	maxManagedByDetail = 128
+)
+
+// A ManagedBy names what keeps a binding, as the binding itself says it. Both fields empty: the binding does not say.
+type ManagedBy struct {
+	By     string `json:"by,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// NewManagedBy shortens the values to what a report holds.
+func NewManagedBy(by, detail string) *ManagedBy {
+	return &ManagedBy{By: shorten(by, maxManagedBy), Detail: shorten(detail, maxManagedByDetail)}
+}
+
+func shorten(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// A Binding names a binding other than the one that was reviewed.
+type Binding struct {
+	Kind      string     `json:"kind"`
+	Namespace string     `json:"namespace,omitempty"`
+	Name      string     `json:"name"`
+	ManagedBy *ManagedBy `json:"managedBy,omitempty"`
+}
+
+// A RevocationCheck is the second look at the revoked grants.
+type RevocationCheck struct {
+	// CheckedAt: when it was made (RFC3339).
+	CheckedAt string `json:"checkedAt"`
+
+	// Note: what was checked and what was not.
+	Note string `json:"note"`
+
+	// Unread: why some bindings could not be read. Those grants have the outcome NotConfirmed.
+	Unread string `json:"unread,omitempty"`
+}
 
 // A RoleRef identifies the role granted by a binding.
 type RoleRef struct {
@@ -80,6 +137,10 @@ type GrantRecord struct {
 
 	// Reviewer assigned to this grant.
 	Reviewer string `json:"reviewer"`
+
+	// ManagedBy: what keeps the binding, as it said when the snapshot was
+	// taken. Absent in a snapshot of an earlier version.
+	ManagedBy *ManagedBy `json:"managedBy,omitempty"`
 }
 
 // GrantID computes the stable id of a grant from its identity fields.
@@ -105,12 +166,16 @@ type EvidenceGrant struct {
 	// Comment: reviewer justification.
 	Comment string `json:"comment,omitempty"`
 
-	// Outcome: Kept, Revoked, ExpiredKept, ExpiredRevoked or
-	// ManualActionRequired.
+	// Outcome: Kept, Revoked, ExpiredKept, ExpiredRevoked,
+	// ManualActionRequired, StillGranted or NotConfirmed.
 	Outcome string `json:"outcome"`
 
 	// ManualActionReason: set when Outcome is ManualActionRequired.
 	ManualActionReason string `json:"manualActionReason,omitempty"`
+
+	// GrantedBy: set when Outcome is StillGranted and another binding than
+	// this one grants the role.
+	GrantedBy *Binding `json:"grantedBy,omitempty"`
 }
 
 // An EvidenceSummary aggregates the campaign outcomes.
@@ -124,6 +189,12 @@ type EvidenceSummary struct {
 	// ManualActionRequired: revocations decided (or due on expiry) that the
 	// controller did not apply; those grants are still live.
 	ManualActionRequired int `json:"manualActionRequired"`
+
+	// StillGranted: grants to revoke that the second look found granted.
+	StillGranted int `json:"stillGranted,omitempty"`
+
+	// NotConfirmed: revoked grants that the second look could not read.
+	NotConfirmed int `json:"notConfirmed,omitempty"`
 }
 
 // An Evidence is the report written when a campaign closes.
@@ -152,6 +223,10 @@ type Evidence struct {
 
 	// Summary of the outcomes.
 	Summary EvidenceSummary `json:"summary"`
+
+	// RevocationCheck: the second look at the revoked grants. Absent when
+	// there was none to look at, and in a report of an earlier version.
+	RevocationCheck *RevocationCheck `json:"revocationCheck,omitempty"`
 
 	// Grants: every grant of the snapshot with decision and outcome.
 	Grants []EvidenceGrant `json:"grants"`

@@ -381,11 +381,15 @@ func (t *trail) resolve(ctx context.Context, c campaignv1alpha1.AuditCampaign, e
 			}
 			n := note{grant: g.DeepCopy(), step: s}
 			switch s.Step {
-			case campaignv1alpha1.AuditStepDecided, campaignv1alpha1.AuditStepDenied:
-				// Both are said by the report.
-				n.step.Outcome = audit.OutcomeSuccess
-				if s.Step == campaignv1alpha1.AuditStepDenied {
+			case campaignv1alpha1.AuditStepDecided, campaignv1alpha1.AuditStepDenied, campaignv1alpha1.AuditStepHeld:
+				// All three are said by the report.
+				switch s.Step {
+				case campaignv1alpha1.AuditStepDenied:
 					n.step.Outcome = audit.OutcomeDenied
+				case campaignv1alpha1.AuditStepHeld:
+					n.step.Outcome = audit.OutcomeFailure
+				default:
+					n.step.Outcome = audit.OutcomeSuccess
 				}
 				if n.drop = !exists[roleEvidence]; n.drop && !ended {
 					continue

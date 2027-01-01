@@ -100,8 +100,11 @@ if [ "${#CRDS_REF[@]}" -gt 0 ]; then
 else
   echo "NOTE  no access-review-crds $VERSION published (a release before the CRD chart): the CRD comes from the main chart's crds/"
 fi
+SET=(--set controller.pollInterval=10s)
+# A chart of an earlier release does not know this value (and closes without the second look).
+helm show values "${CHART_REF[@]}" 2>/dev/null | grep '^revocations:' >/dev/null && SET+=(--set revocations.confirmAfter=10s)
 helm install "$REL" "${CHART_REF[@]}" -n "$NS" \
-  --set controller.pollInterval=10s --wait --timeout 5m > "$W/h.log" 2>&1 \
+  "${SET[@]}" --wait --timeout 5m > "$W/h.log" 2>&1 \
   && pass "$CHART_DESC installed, controller Ready" || { fail "chart install"; cat "$W/h.log"; diagnose; exit 1; }
 expect "$(kubectl get crd accessreviewcampaigns.accessreview.krateo.io -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" "True" "AccessReviewCampaign CRD established"
 waitFor 15 kubectl get accessreviewcampaigns -A && pass "AccessReviewCampaign API served" || fail "AccessReviewCampaign API not served"

@@ -335,6 +335,24 @@ spec:
                   - type
                   type: object
                 type: array
+              confirmation:
+                description: 'Confirmation: the second look at the revoked grants.
+                  Absent when nothing is waiting for it.'
+                properties:
+                  checkAfter:
+                    description: 'CheckAfter: when the second look is due. It moves
+                      on when another revocation is applied.'
+                    format: date-time
+                    type: string
+                  failingSince:
+                    description: 'FailingSince: since when the bindings cannot be
+                      read. Absent when they can.'
+                    format: date-time
+                    type: string
+                  message:
+                    description: 'Message: why the second look could not be made.'
+                    type: string
+                type: object
               decided:
                 description: 'Decided: number of grants with a recorded decision.'
                 type: integer
@@ -363,6 +381,72 @@ spec:
                 items:
                   type: string
                 type: array
+              lastRevocationAt:
+                description: 'LastRevocationAt: when the last revocation was applied,
+                  or when all of them were first found in effect.'
+                format: date-time
+                type: string
+              laterLook:
+                description: 'LaterLook: whether revoked grants are held again after
+                  the campaign closed.'
+                properties:
+                  at:
+                    description: 'At: when the last complete look was made.'
+                    format: date-time
+                    type: string
+                  heldAgain:
+                    description: 'HeldAgain: the revoked grants that are held again.'
+                    items:
+                      description: A HeldGrant is a grant that was revoked and is
+                        held again after the campaign closed.
+                      properties:
+                        bindingKind:
+                          description: 'BindingKind: RoleBinding or ClusterRoleBinding.'
+                          type: string
+                        grantID:
+                          description: 'GrantID: id of the grant in the campaign snapshot.'
+                          type: string
+                        managedBy:
+                          description: 'ManagedBy: what keeps that binding. Absent
+                            when the binding does not say.'
+                          properties:
+                            by:
+                              description: 'By: the tool, from the controlling owner
+                                or the app.kubernetes.io/managed-by label.'
+                              type: string
+                            detail:
+                              description: 'Detail: the owner''s name, or what in
+                                the tool made the binding (a policy, a release).'
+                              type: string
+                          type: object
+                        name:
+                          description: Name of the binding that grants the role now.
+                          type: string
+                        namespace:
+                          description: Namespace of the binding (empty for ClusterRoleBindings).
+                          type: string
+                        since:
+                          description: 'Since: when the binding that grants it was
+                            created, or, if the grant was seen gone after that, when
+                            it was first seen.'
+                          format: date-time
+                          type: string
+                      required:
+                      - bindingKind
+                      - grantID
+                      - name
+                      - since
+                      type: object
+                    type: array
+                  message:
+                    description: 'Message: why the last look could not read everything.
+                      What it could not read is as the look before found it.'
+                    type: string
+                  triedAt:
+                    description: 'TriedAt: when the last look was tried.'
+                    format: date-time
+                    type: string
+                type: object
               manualActions:
                 description: |-
                   ManualActions: revocations decided but not applied by the controller,
@@ -430,6 +514,10 @@ spec:
                   NeedsPerson: number of revocations the controller does not apply itself, listed in manualActions. The subject
                   keeps the access until somebody removes it by hand.
                 type: integer
+              notConfirmed:
+                description: 'NotConfirmed: number of revoked grants that the second
+                  look could not read, as the report says.'
+                type: integer
               pending:
                 description: 'Pending: number of grants still awaiting a decision.'
                 type: integer
@@ -452,6 +540,13 @@ spec:
                   the deletion has nothing left to do and the finalizer comes off.
                 format: date-time
                 type: string
+              repeatedRevocations:
+                description: |-
+                  RepeatedRevocations: ids of the grants that came back after they were revoked and were revoked a second time.
+                  They are not revoked again: what the second look finds is in the report.
+                items:
+                  type: string
+                type: array
               revoked:
                 description: |-
                   Revoked: number of grants a reviewer decided to revoke whose revocation is in effect: the subject is no longer
@@ -476,6 +571,10 @@ spec:
                 - name
                 - namespace
                 type: object
+              stillGranted:
+                description: 'StillGranted: number of grants to revoke that the second
+                  look found granted, as the report says.'
+                type: integer
               totalGrants:
                 description: 'TotalGrants: number of grants in the snapshot.'
                 type: integer

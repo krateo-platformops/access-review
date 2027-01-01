@@ -65,6 +65,9 @@ func run() int {
 	minErrorRetryInterval := flag.Duration("min-error-retry-interval", env.Duration(fmt.Sprintf("%s_MIN_ERROR_RETRY_INTERVAL", envVarPrefix), 1*time.Second), "The minimum interval between retries when an error occurs. This should be less than max-error-retry-interval.")
 	rebindableClusterRoles := flag.String("rebindable-cluster-roles", env.String(fmt.Sprintf("%s_REBINDABLE_CLUSTER_ROLES", envVarPrefix), ""), "Comma-separated ClusterRoles the controller may bind (it must hold RBAC bind on them): a revocation that keeps other subjects in a binding referencing any other role is reported as a manual action.")
 	rebindableRoles := flag.String("rebindable-roles", env.String(fmt.Sprintf("%s_REBINDABLE_ROLES", envVarPrefix), ""), "Comma-separated namespaced Roles the controller may bind, as <namespace>/<name>.")
+	confirmAfter := flag.Duration("confirm-after", env.Duration(fmt.Sprintf("%s_CONFIRM_AFTER", envVarPrefix), 5*time.Minute), "How long after the last revocation the revoked grants are looked at a second time, before the report is written.")
+	laterLookPeriod := flag.Duration("later-look-period", env.Duration(fmt.Sprintf("%s_LATER_LOOK_PERIOD", envVarPrefix), 30*24*time.Hour), "How long after its close the revoked grants of a campaign are looked at, every hour, to say in its status which are held again. 0 switches it off.")
+	managedByDetailKeys := flag.String("managed-by-detail-keys", env.String(fmt.Sprintf("%s_MANAGED_BY_DETAIL_KEYS", envVarPrefix), ""), "Comma-separated labels or annotations of a binding that name what made it (a policy, a release). The first one that is set is shown beside the app.kubernetes.io/managed-by label.")
 	timeout := flag.Duration("timeout", env.Duration(fmt.Sprintf("%s_TIMEOUT", envVarPrefix), 4*time.Minute), "The timeout for each reconcile.")
 
 	flag.Parse()
@@ -95,6 +98,9 @@ func run() int {
 		WithValues("timeout", timeout.String()).
 		WithValues("rebindable-cluster-roles", *rebindableClusterRoles).
 		WithValues("rebindable-roles", *rebindableRoles).
+		WithValues("confirm-after", confirmAfter.String()).
+		WithValues("later-look-period", laterLookPeriod.String()).
+		WithValues("managed-by-detail-keys", *managedByDetailKeys).
 		Info(fmt.Sprintf("Starting %s Controller", providerName))
 
 	cfg, err := ctrl.GetConfig()
@@ -220,6 +226,9 @@ func run() int {
 		Excluded:               excluded,
 		RebindableClusterRoles: splitList(*rebindableClusterRoles),
 		RebindableRoles:        splitList(*rebindableRoles),
+		ConfirmAfter:           *confirmAfter,
+		LaterLookPeriod:        *laterLookPeriod,
+		ManagedByDetailKeys:    splitList(*managedByDetailKeys),
 	}); err != nil {
 		log.Error(err, "Cannot setup controllers")
 		return 1

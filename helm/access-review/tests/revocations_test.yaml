@@ -1,0 +1,33 @@
+suite: the second look at revoked grants is configured by values
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: five minutes, thirty days and the two known labels by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ACCESS_REVIEW_CONFIRM_AFTER, value: "5m"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ACCESS_REVIEW_LATER_LOOK_PERIOD, value: "720h"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ACCESS_REVIEW_MANAGED_BY_DETAIL_KEYS, value: "generate.kyverno.io/policy-name,meta.helm.sh/release-name"}
+  - it: other values reach the controller
+    set:
+      revocations: {confirmAfter: 90s, laterLookPeriod: 0s, managedByDetailKeys: []}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ACCESS_REVIEW_CONFIRM_AFTER, value: "90s"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ACCESS_REVIEW_LATER_LOOK_PERIOD, value: "0s"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ACCESS_REVIEW_MANAGED_BY_DETAIL_KEYS, value: ""}
+  - it: a time without a unit is refused
+    set:
+      revocations.confirmAfter: "5"
+    asserts:
+      - failedTemplate: {}

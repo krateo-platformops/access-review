@@ -121,7 +121,7 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 		for i := range 5000 {
 			g := report.GrantRecord{BindingKind: "RoleBinding", Namespace: padded("n", i%50, min(length, 63)), Name: padded("b", i, length),
 				RoleRef:     report.RoleRef{APIGroup: rbacAPIGroup, Kind: "ClusterRole", Name: padded("r", i%6, length)},
-				SubjectKind: "User", SubjectName: padded("u", i, length), Reviewer: padded("v", i%5, length)}
+				SubjectKind: "User", SubjectName: padded("u", i, length), Reviewer: padded("v", i%5, length), ManagedBy: &report.ManagedBy{}}
 			g.ID = report.GrantID(g.BindingKind, g.Namespace, g.Name, g.SubjectKind, "", g.SubjectName)
 			grants = append(grants, g)
 		}
@@ -148,6 +148,7 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 				}
 				return s
 			}
+			// A grant still held after its revocation has the step held, never refused too: what is refused is left to a person.
 			entries = append(entries, map[string]any{
 				"id":       g.ID,
 				"binding":  map[string]any{"kind": g.BindingKind, "namespace": g.Namespace, "name": g.Name, "uid": uid, "resourceVersion": "1234567890"},
@@ -164,6 +165,18 @@ func TestLargestReviewFitsTheStore(t *testing.T) {
 			t.Errorf("campaign, %s: the store refuses it: %v", what, err)
 		} else {
 			check("campaign, "+what, u, statusPercent, "status", "manualActions")
+		}
+		// Every grant revoked twice, and held again after the close through a binding with names as long.
+		var held []any
+		for _, g := range grants {
+			held = append(held, map[string]any{"grantID": g.ID, "since": "2030-01-05T10:00:00Z", "bindingKind": g.BindingKind, "namespace": g.Namespace, "name": g.Name,
+				"managedBy": map[string]any{"by": strings.Repeat("m", 63), "detail": strings.Repeat("d", 128)}})
+		}
+		u, err = putStatus(decisions, map[string]any{"phase": "Closed", "appliedRevocations": ids, "repeatedRevocations": ids, "laterLook": map[string]any{"at": "2030-01-05T10:00:00Z", "heldAgain": held}})
+		if err != nil {
+			t.Errorf("campaign held again, %s: the store refuses it: %v", what, err)
+		} else {
+			check("campaign held again, "+what, u, statusPercent, "status", "laterLook", "heldAgain")
 		}
 
 		a := newObject("AccessReviewAudit", map[string]any{"campaign": map[string]any{"uid": uid}, "grants": entries})

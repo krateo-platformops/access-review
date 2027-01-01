@@ -44,7 +44,7 @@ DYNAMIC = {
     "app.access-reviews.phase.": ["Open", "InReview", "Closed"],
     "app.access-reviews.on-expiry.": ["Keep", "Revoke"],
     "app.access-reviews.decision.": ["Approve", "Revoke"],
-    "app.access-reviews.outcomes-table.outcome.": ["Kept", "Revoked", "ExpiredKept", "ExpiredRevoked", "ManualActionRequired", "Unknown"],
+    "app.access-reviews.outcomes-table.outcome.": ["Kept", "Revoked", "ExpiredKept", "ExpiredRevoked", "ManualActionRequired", "StillGranted", "NotConfirmed", "Unknown"],
 }
 TXT = os.path.join(CHART, "tests", "translation-keys.txt")
 COMMON = set()
@@ -133,7 +133,8 @@ for d in docs:
             found.setdefault(name, {})["expr:" + t["forPath"]] = sorted(set(KEY_IN_TEXT.findall(str(t["expression"]))))
     # keys inside the static widgetData that sit in a jq string (a Table's payload) are none; the dynamic ones are the cells' keys above
 
-INFO = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced"}
+INFO = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced",
+        "app.access-reviews.report.info-plain-checked", "app.access-reviews.report.info-fenced-checked"}
 if used & INFO:
     used |= INFO
 if "--write" in sys.argv:
@@ -149,9 +150,6 @@ pinned = json.load(open(os.path.join(FIXT, "keys.json")))
 check(found == pinned, "the keyed widget fields equal the fixture exactly" + ("" if found == pinned else
       f" (differ: {sorted(set(map(str, found.items())) ^ set(map(str, pinned.items())))[:3]})"))
 # The report line has two forms, chosen at render time by the Markdown CRD (offline: fenced); both keys are the chart's.
-INFO = {"app.access-reviews.report.info-plain", "app.access-reviews.report.info-fenced"}
-if used & INFO:
-    used |= INFO
 mine = {k for k in used if k.startswith("app.access-reviews.")}
 check(mine == set(en), "the keys used in the templates equal the English catalog source, both ways" +
       f" (unused: {sorted(set(en) - mine)[:3]}, missing: {sorted(mine - set(en))[:3]})")

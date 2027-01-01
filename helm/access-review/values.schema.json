@@ -130,6 +130,30 @@
       },
       "additionalProperties": false
     },
+    "revocations": {
+      "type": "object",
+      "description": "The second look at revoked grants before the report, and the looks after a campaign is closed.",
+      "properties": {
+        "confirmAfter": {
+          "type": "string",
+          "pattern": "^[0-9]+(ns|us|ms|s|m|h)$"
+        },
+        "laterLookPeriod": {
+          "type": "string",
+          "pattern": "^[0-9]+(ns|us|ms|s|m|h)$"
+        },
+        "managedByDetailKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^,\\s]+$"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
     "otel": {
       "type": "object",
       "additionalProperties": false,
@@ -356,6 +380,36 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "managedByHints": {
+          "type": "array",
+          "description": "For what keeps a binding, the words that say where a right it gives is ended.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "textKey": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "by",
+              "text"
+            ],
+            "additionalProperties": false
           }
         }
       }

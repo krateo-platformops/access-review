@@ -19,8 +19,9 @@ const (
 
 	// PhaseClosed means every grant has been decided (or the deadline
 	// expired), every revocation the controller may apply has been applied
-	// (the others are listed in status.manualActions) and the evidence
-	// report has been emitted.
+	// (the others are listed in status.manualActions), the revoked grants
+	// have been looked at a second time and the evidence report has been
+	// emitted.
 	PhaseClosed = "Closed"
 )
 
@@ -214,6 +215,74 @@ type ManualAction struct {
 	Reason string `json:"reason"`
 }
 
+// A ManagedBy names what keeps a binding, as the binding itself says it.
+type ManagedBy struct {
+	// By: the tool, from the controlling owner or the app.kubernetes.io/managed-by label.
+	// +optional
+	By string `json:"by,omitempty"`
+
+	// Detail: the owner's name, or what in the tool made the binding (a policy, a release).
+	// +optional
+	Detail string `json:"detail,omitempty"`
+}
+
+// A Confirmation is the second look at the revoked grants, made before the report is written.
+type Confirmation struct {
+	// CheckAfter: when the second look is due. It moves on when another revocation is applied.
+	// +optional
+	CheckAfter *metav1.Time `json:"checkAfter,omitempty"`
+
+	// FailingSince: since when the bindings cannot be read. Absent when they can.
+	// +optional
+	FailingSince *metav1.Time `json:"failingSince,omitempty"`
+
+	// Message: why the second look could not be made.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// A HeldGrant is a grant that was revoked and is held again after the campaign closed.
+type HeldGrant struct {
+	// GrantID: id of the grant in the campaign snapshot.
+	GrantID string `json:"grantID"`
+
+	// Since: when the binding that grants it was created, or, if the grant was seen gone after that, when it was first seen.
+	Since metav1.Time `json:"since"`
+
+	// BindingKind: RoleBinding or ClusterRoleBinding.
+	BindingKind string `json:"bindingKind"`
+
+	// Namespace of the binding (empty for ClusterRoleBindings).
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
+	// Name of the binding that grants the role now.
+	Name string `json:"name"`
+
+	// ManagedBy: what keeps that binding. Absent when the binding does not say.
+	// +optional
+	ManagedBy *ManagedBy `json:"managedBy,omitempty"`
+}
+
+// A LaterLook is the newest look at the revoked grants of a closed campaign. The report is not changed by it.
+type LaterLook struct {
+	// At: when the last complete look was made.
+	// +optional
+	At *metav1.Time `json:"at,omitempty"`
+
+	// TriedAt: when the last look was tried.
+	// +optional
+	TriedAt *metav1.Time `json:"triedAt,omitempty"`
+
+	// Message: why the last look could not read everything. What it could not read is as the look before found it.
+	// +optional
+	Message string `json:"message,omitempty"`
+
+	// HeldAgain: the revoked grants that are held again.
+	// +optional
+	HeldAgain []HeldGrant `json:"heldAgain,omitempty"`
+}
+
 // An AccessReviewCampaignStatus represents the observed state of a campaign.
 type AccessReviewCampaignStatus struct {
 	commonv1.ConditionedStatus `json:",inline"`
@@ -285,6 +354,31 @@ type AccessReviewCampaignStatus struct {
 	// once rather than on every poll.
 	// +optional
 	RefusedRevocations []string `json:"refusedRevocations,omitempty"`
+
+	// RepeatedRevocations: ids of the grants that came back after they were revoked and were revoked a second time.
+	// They are not revoked again: what the second look finds is in the report.
+	// +optional
+	RepeatedRevocations []string `json:"repeatedRevocations,omitempty"`
+
+	// LastRevocationAt: when the last revocation was applied, or when all of them were first found in effect.
+	// +optional
+	LastRevocationAt *metav1.Time `json:"lastRevocationAt,omitempty"`
+
+	// Confirmation: the second look at the revoked grants. Absent when nothing is waiting for it.
+	// +optional
+	Confirmation *Confirmation `json:"confirmation,omitempty"`
+
+	// StillGranted: number of grants to revoke that the second look found granted, as the report says.
+	// +optional
+	StillGranted *int `json:"stillGranted,omitempty"`
+
+	// NotConfirmed: number of revoked grants that the second look could not read, as the report says.
+	// +optional
+	NotConfirmed *int `json:"notConfirmed,omitempty"`
+
+	// LaterLook: whether revoked grants are held again after the campaign closed.
+	// +optional
+	LaterLook *LaterLook `json:"laterLook,omitempty"`
 
 	// IgnoredDecisions: decisions the controller read and did not apply, each as "<name>: <reason>" (a grant
 	// that is not in the snapshot, or a reviewer who is not the one assigned to the grant). Capped at 50.

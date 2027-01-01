@@ -1,0 +1,253 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+Whether the revoked rights are gone.
+
+  access-review-confirm-alert   all is decided, and the report waits for the second look (status.confirmation)
+  access-review-still-alert     the second look found rights that were to be revoked (outcome StillGranted)
+  access-review-held-alert, access-review-held-again
+                                revoked rights that are held again after the close (status.laterLook). It can be wanted, so
+                                the words only say what is.
+  access-review-managers-alert, access-review-managers
+                                the tools that manage the bindings of this review, and where a right they give is ended
+  access-review-check-note      when the second look was made and what it covers, in the words of the report
+                                (internal/report, RevocationNote), and when the rights were looked at last
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-confirm-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: The revoked rights are looked at again before the report is written
+    description: ""
+    type: info
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: title
+      expression: '${ "All decided: the revoked rights are looked at again at " + (.confirmAt // "") }'
+    - forPath: titleKey
+      expression: '${ "app.access-reviews.confirm-alert.title" }'
+    - forPath: titleParams
+      expression: '${ { at: (.confirmAt // "") } }'
+    - forPath: description
+      expression: >-
+        ${ if (.confirmFailing // "") == "" then "The report is written then. It says Revoked only for rights that are gone."
+           else "The role bindings cannot be read since " + .confirmFailing + ", so the report waits for up to one hour after that. Then it says for these rights: not confirmed. Reason: " + .confirmMessage end }
+    - forPath: descriptionKey
+      expression: '${ if (.confirmFailing // "") == "" then "app.access-reviews.confirm-alert.description" else "app.access-reviews.confirm-alert.description-failing" end }'
+    - forPath: descriptionParams
+      expression: '${ { since: (.confirmFailing // ""), reason: (.confirmMessage // "") } }'
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-still-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: Some rights are still granted after their revocation
+    description: ""
+    type: warning
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: title
+      expression: >-
+        ${ (.stillCount // 0) as $n
+           | ($n | tostring) + (if $n == 1 then " right was to be revoked and is still granted" else " rights were to be revoked and are still granted" end) }
+    - forPath: titleKey
+      expression: '${ "app.access-reviews.still-alert.title" }'
+    - forPath: titleParams
+      expression: '${ { count: (.stillCount // 0) } }'
+    - forPath: description
+      expression: '${ "The second look, before the report, found these people with the same role in the same place. The table of outcomes says through which binding, and what manages it." }'
+    - forPath: descriptionKey
+      expression: '${ "app.access-reviews.still-alert.description" }'
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-held-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: Some revoked rights are held again
+    description: ""
+    type: info
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: title
+      expression: >-
+        ${ ((.heldRows // []) | length) as $n
+           | ($n | tostring) + (if $n == 1 then " revoked right is held again" else " revoked rights are held again" end) }
+    - forPath: titleKey
+      expression: '${ "app.access-reviews.held-alert.title" }'
+    - forPath: titleParams
+      expression: '${ { count: ((.heldRows // []) | length) } }'
+    - forPath: description
+      expression: '${ "Since the review was closed, somebody has given them again, or a tool has made the binding again. The report is not changed by this, and nothing is taken away." }'
+    - forPath: descriptionKey
+      expression: '${ "app.access-reviews.held-alert.description" }'
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: access-review-held-again
+  namespace: {{ .Values.portal.namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    fitContent: true
+    exportable: false
+    pagination:
+      defaultPageSize: 20
+    columns:
+      - valueKey: subject
+        title: Who
+        titleKey: app.access-reviews.grants-table.column-who
+      - valueKey: role
+        title: Role
+        titleKey: app.access-reviews.grants-table.column-role
+      - valueKey: since
+        title: Held again since
+        titleKey: app.access-reviews.held-table.column-since
+      - valueKey: through
+        title: Granted by
+        titleKey: app.access-reviews.grants-table.column-granted-by
+      - valueKey: managedBy
+        title: Managed by
+        titleKey: app.access-reviews.grants-table.column-managed-by
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def kcell(k; v; key): cell(k; v) + { stringValueKey: key };
+           def dash: if . == "" then "—" else . end;
+           [ (.heldRows // [])[] | [
+               cell("subject"; .subject),
+               cell("role"; (.role | dash)),
+               cell("since"; (.since | dash)),
+               cell("through"; .through),
+               (if .managedBy == "" then kcell("managedBy"; "Not stated"; "app.access-reviews.grants-table.managed-by-not-stated") else cell("managedBy"; .managedBy) end)
+           ] ] }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: access-review-managers-alert
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: Some of these bindings are managed by a tool
+    titleKey: app.access-reviews.managers-alert.title
+    description: ""
+    type: info
+    showIcon: true
+  widgetDataTemplate:
+    - forPath: description
+      expression: '${ "A tool that still wants a binding makes it again after a revocation, and the right stays. The table says where such a right is ended." }'
+    - forPath: descriptionKey
+      expression: '${ "app.access-reviews.managers-alert.description" }'
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: access-review-managers
+  namespace: {{ .Values.portal.namespace }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    fitContent: true
+    exportable: false
+    pagination:
+      defaultPageSize: 20
+    columns:
+      - valueKey: manager
+        title: Managed by
+        titleKey: app.access-reviews.grants-table.column-managed-by
+      - valueKey: count
+        title: Rights in this review
+        titleKey: app.access-reviews.managers-table.column-count
+      - valueKey: hint
+        title: Where such a right is ended
+        titleKey: app.access-reviews.managers-table.column-hint
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+           def kcell(k; v; key): cell(k; v) + { stringValueKey: key };
+           def dash: if . == "" then "—" else . end;
+           [ (.managers // [])[] | [
+               cell("manager"; .manager),
+               cell("count"; .count),
+               (if .text == "" then kcell("hint"; "Where this tool is told to give the right."; "app.access-reviews.managers-table.hint-default")
+                elif .textKey != "" then kcell("hint"; .text; .textKey)
+                else cell("hint"; .text) end)
+           ] ] }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Markdown
+metadata:
+  name: access-review-check-note
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  keyExtras: [name]
+  apiRef:
+    name: access-review-detail
+    namespace: {{ .Values.portal.namespace }}
+  resourcesRefs:
+    items: []
+  widgetData:
+    markdown: ""
+    tone: secondary
+  widgetDataTemplate:
+    - forPath: markdown
+      expression: >-
+        ${ ((.heldRows // []) | length) as $n
+           | "**Checked** at " + (.checkedAt // "") + ". For every revoked grant it was checked that the user, group or service account no longer has the same role in the same place, through this binding or another one. Not checked: access through a group, and access through other roles."
+           + (if (.laterAt // "") == "" then "" else "\n\n**Looked at again** at " + .laterAt + ": " + (if $n == 1 then "1 revoked right is held again." else ($n | tostring) + " revoked rights are held again." end) end) }
+    - forPath: markdownKey
+      expression: '${ "app.access-reviews.report.check-note" }'
+    - forPath: markdownParams
+      expression: '${ { checkedAt: (.checkedAt // ""), hasLater: (if (.laterAt // "") == "" then "false" else "true" end), laterAt: (.laterAt // ""), count: ((.heldRows // []) | length) } }'
+{{- end }}

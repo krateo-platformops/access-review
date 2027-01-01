@@ -23,7 +23,7 @@ func grantOf(n, nameLen int) GrantRecord {
 	g := GrantRecord{
 		BindingKind: "RoleBinding", Namespace: pad("ns", ns), Name: pad("rb", nameLen),
 		RoleRef:     RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: pad("role", nameLen)},
-		SubjectKind: "User", SubjectName: pad("user", nameLen), Reviewer: pad("reviewer", nameLen),
+		SubjectKind: "User", SubjectName: pad("user", nameLen), Reviewer: pad("reviewer", nameLen), ManagedBy: &ManagedBy{By: "Helm", Detail: "team-access"},
 	}
 	g.ID = GrantID(g.BindingKind, g.Namespace, g.Name, g.SubjectKind, g.SubjectNamespace, g.SubjectName)
 	return g

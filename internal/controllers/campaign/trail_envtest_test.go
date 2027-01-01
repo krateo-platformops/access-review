@@ -77,7 +77,7 @@ func heaviestReview(t *testing.T, percent int, closes bool) {
 	for i := range 3000 {
 		g := report.GrantRecord{BindingKind: kindRoleBinding, Namespace: ns, Name: padded("b", i, nameLength),
 			RoleRef:     report.RoleRef{APIGroup: rbacAPIGroup, Kind: "ClusterRole", Name: "edit"},
-			SubjectKind: "User", SubjectName: padded("u", i, nameLength), Reviewer: padded("v", 0, nameLength)}
+			SubjectKind: "User", SubjectName: padded("u", i, nameLength), Reviewer: padded("v", 0, nameLength), ManagedBy: &report.ManagedBy{}}
 		g.ID = report.GrantID(g.BindingKind, g.Namespace, g.Name, g.SubjectKind, "", g.SubjectName)
 		all = append(all, g)
 	}

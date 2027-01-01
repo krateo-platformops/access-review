@@ -36,8 +36,46 @@ Open ──snapshot──▶ InReview ──all decided / deadline──▶ Clos
    sha256-checksummed ConfigMap (`<campaign>-evidence`, key
    `evidence.json`) listing every grant with its decision, reviewer,
    timestamp and final outcome (`Kept`, `Revoked`, `ExpiredKept`,
-   `ExpiredRevoked`, or `ManualActionRequired` with the reason). Snapshot
+   `ExpiredRevoked`, `ManualActionRequired` with the reason, `StillGranted`
+   or `NotConfirmed`, see [Revoked means gone](#revoked-means-gone)). Snapshot
    and evidence survive the deletion of the campaign CR.
+
+### Revoked means gone
+
+A binding can be managed by something else, a policy, a Helm release or a GitOps tool, which creates it again after the
+controller has removed it. So the report does not say "Revoked" because a delete succeeded, it says it after a second look:
+
+- Once all revocations are applied, the review waits `revocations.confirmAfter` (5 minutes by default), in
+  `status.confirmation`. Then the controller lists the bindings from the apiserver, not from its cache, and looks for the
+  same access: the same subject with the same role in the same place, through the reviewed binding or any other one.
+- **While the review runs**, a binding that came back is removed once more, and the wait starts again. If it comes back
+  again it is not fought over: the grant is reported as `StillGranted`, with the binding that gives it and what manages it.
+  A binding of another name is never removed, it was not reviewed; the grant is `StillGranted` and names it.
+- If the bindings cannot be listed, the review stays open and says why. After one hour it closes, and those grants are
+  `NotConfirmed`. Neither outcome is counted as revoked, in the report, the status or the page.
+- The report says when it was checked and what was not: access through a group, and access through other roles.
+- **After the close nothing is ever removed.** For `revocations.laterLookPeriod` (30 days by default, `0s` switches it off)
+  the controller looks again every hour and lists in `status.laterLook` which revoked rights are held again, since when
+  and through which binding. That can be wanted, somebody may have granted the right anew, so it is stated as a fact, with
+  one event per return. The report does not change.
+
+To end such a right, end it where it is managed. Each grant shows **Managed by** before anybody decides: the
+binding's controlling owner, else its label `app.kubernetes.io/managed-by`, and as detail the first of `revocations.managedByDetailKeys` it carries.
+`portal.managedByHints` adds your own words for each of them, for example whom to ask:
+
+```yaml
+portal:
+  managedByHints:
+    - by: Helm
+      text: Change the values of the release, then upgrade it.
+    - by: kyverno
+      detail: team-readers        # only for this policy
+      text: Take the person out of the team.
+```
+
+**Going back to an earlier version.** An earlier version ignores the new fields. Go back when no review is waiting
+(`status.confirmation`) and no audit record is waiting, and keep the CRDs of this version: the earlier ones do not know
+the step `held` in a stored audit record.
 
 ### A review name is used once
 
@@ -193,7 +231,7 @@ Once a campaign is `Closed`, the same page shows its **report**:
 - A warning at the top when any revocation could not be applied ("N revocations couldn't be applied and need a
   person"), with who still holds the access and what to do. It reads `status.manualActions`.
 - One table with the outcome of every grant, in words: approved and kept, revoked, "nobody decided: kept" or
-  "nobody decided: revoked" (by `onExpiry`), or "revoke not applied: needs a person", with who decided, when,
+  "nobody decided: revoked" (by `onExpiry`), "revoke not applied: needs a person", still granted or not confirmed, with who decided, when,
   the comment and the reason. The table has the portal's own export (csv, json, pdf), a readable copy. The
   pending list is gone once the campaign is closed.
 - The report's **sha256** (the annotation `accessreview.krateo.io/sha256` on the ConfigMap), and the one command
@@ -221,7 +259,7 @@ Once a campaign is `Closed`, the same page shows its **report**:
   shown to everybody who may read the page (`portal.readerGroups`). Reading the ConfigMap itself is a separate
   grant (`rbac.admin.groups`): a reader outside it is told the report could not be read.
 - The report is one key of one ConfigMap, so the apiserver's 1 MiB limit applies to it. A report costs about
-  700 bytes per grant with short names and about 1.9 KiB with names at the Kubernetes limits (measured, see
+  760 bytes per grant with short names and about 2 KiB with names at the Kubernetes limits (measured, see
   `internal/report/size_test.go`), so a review of about a thousand grants is near it. When the snapshot would be
   taken the controller estimates the finished report, with room for a comment on every grant, and refuses a review
   that would use more than 80% of the limit, before anyone has reviewed anything. The reason is in
@@ -338,6 +376,7 @@ cause). A reviewer's comment is free text and stays in the evidence report; it i
 | `krateo.action` | write | verb | outcomes | body (closed set) |
 |---|---|---|---|---|
 | `campaign.snapshot` | create the snapshot ConfigMap | `create` | success, failure | `snapshot recorded`, `snapshot failed` |
+| `revoke.binding` | none: the second look found the grant held after its revocation; once, with the report | none | failure, no method or status | `role still held after the grant was revoked` |
 | `revoke.binding` | delete a binding, or remove subjects from it | `delete`, `update` | success, failure, unknown; `denied` (verb `update`) for a revocation the controller declines, the role not being rebindable, once at close | `grant revoked`, `grant revocation failed`, `grant revocation: outcome unknown`, `denied: role not rebindable` |
 | `campaign.evidence` | create the evidence ConfigMap, which closes the campaign | `create` | success, failure | `evidence report recorded`, `evidence report failed` |
 | `campaign.remove` | the campaign CR is deleted; the snapshot and evidence ConfigMaps are **kept** | `delete` | `denied`, `krateo.audit.denial_reason` `kept_resource_policy`, one per kept ConfigMap; no request sent, so no method or status | none: the reason is the key |

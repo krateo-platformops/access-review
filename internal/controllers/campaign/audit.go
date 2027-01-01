@@ -38,6 +38,7 @@ const (
 	bodyRevokeFailed     = "grant revocation failed"
 	bodyRevokeDenied     = "denied: role not rebindable"
 	bodyRevokeUnknown    = "grant revocation: outcome unknown"
+	bodyGrantHeld        = "role still held after the grant was revoked"
 )
 
 // Verbs this controller sends to the apiserver.
@@ -177,6 +178,13 @@ func refOf(b *bindingRevocation, resourceVersion string) bindingRef {
 // for a denied revocation) and its subject as the affected user.
 func (e *external) emitRevoke(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, b bindingRef, g report.GrantRecord, verb, outcome string, status int) {
 	e.record(ctx, cr, e.grantNote(ctx, b, g, e.decisionInEffect(g), e.step(cr, revokeStep(verb, outcome, status), verb, outcome, status)))
+}
+
+// heldNote is the record of a grant that the second look found still granted. It names the binding the revocation acted on;
+// the one that grants the role now is in the report.
+func (e *external) heldNote(ctx context.Context, cr *campaignv1alpha1.AccessReviewCampaign, g report.EvidenceGrant, outcome string) note {
+	return e.grantNote(ctx, e.bindingOf(ctx, g.GrantRecord), g.GrantRecord, e.decisionOf(g),
+		e.step(cr, campaignv1alpha1.AuditStepHeld, verbDelete, outcome, 0))
 }
 
 // revokeStep names what became of a revocation. An update the apiserver forbids is not tried again; any other failure is.
