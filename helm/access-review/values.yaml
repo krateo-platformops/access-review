@@ -14,6 +14,7 @@ controller:
   # deadlines evaluated within this interval.
   pollInterval: 2m
   syncPeriod: 1h
+  # Campaigns reconciled at the same time, and passes started per second over all of them.
   maxReconcileRate: 5
   leaderElection: true
 

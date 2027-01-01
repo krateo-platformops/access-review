@@ -19,7 +19,6 @@ import (
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/ptr"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
-	"github.com/krateo-platformops/provider-runtime/pkg/ratelimiter"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -60,7 +59,7 @@ func run() int {
 	debug := flag.Bool("debug", env.Bool(fmt.Sprintf("%s_DEBUG", envVarPrefix), false), "Run with debug logging.")
 	syncPeriod := flag.Duration("sync", env.Duration(fmt.Sprintf("%s_SYNC_PERIOD", envVarPrefix), time.Hour), "Controller manager sync period such as 300ms, 1.5h, or 2h45m")
 	pollInterval := flag.Duration("poll", env.Duration(fmt.Sprintf("%s_POLL_INTERVAL", envVarPrefix), 2*time.Minute), "Poll interval controls how often an individual campaign is checked: reviewer decisions are applied and deadlines evaluated within this interval.")
-	maxReconcileRate := flag.Int("max-reconcile-rate", env.Int(fmt.Sprintf("%s_MAX_RECONCILE_RATE", envVarPrefix), 5), "The number of concurrent reconciles for each controller. This is the maximum number of resources that can be reconciled at the same time.")
+	maxReconcileRate := flag.Int("max-reconcile-rate", env.Int(fmt.Sprintf("%s_MAX_RECONCILE_RATE", envVarPrefix), 5), "The number of campaigns reconciled at the same time, and the number of passes started per second over all campaigns, with bursts of ten times that. When more are due at once, they wait their turn.")
 	leaderElection := flag.Bool("leader-election", env.Bool(fmt.Sprintf("%s_LEADER_ELECTION", envVarPrefix), false), "Use leader election for the controller manager.")
 	maxErrorRetryInterval := flag.Duration("max-error-retry-interval", env.Duration(fmt.Sprintf("%s_MAX_ERROR_RETRY_INTERVAL", envVarPrefix), 1*time.Minute), "The maximum interval between retries when an error occurs. This should be less than the half of the poll interval.")
 	minErrorRetryInterval := flag.Duration("min-error-retry-interval", env.Duration(fmt.Sprintf("%s_MIN_ERROR_RETRY_INTERVAL", envVarPrefix), 1*time.Second), "The minimum interval between retries when an error occurs. This should be less than max-error-retry-interval.")
@@ -126,7 +125,7 @@ func run() int {
 		Logger:                  log,
 		MaxConcurrentReconciles: *maxReconcileRate,
 		PollInterval:            *pollInterval,
-		GlobalRateLimiter:       ratelimiter.NewGlobalExponential(*minErrorRetryInterval, *maxErrorRetryInterval),
+		GlobalRateLimiter:       option.GlobalLimit(*maxReconcileRate),
 	}
 
 	// OTel bootstrap: the campaign audit event is the system of record,
@@ -209,8 +208,10 @@ func run() int {
 	}
 	if err := controllers.Setup(mgr, option.SetupOptions{
 		Controller: option.ControllerOptions{
-			Options: o,
-			Timeout: *timeout,
+			Options:               o,
+			Timeout:               *timeout,
+			MinErrorRetryInterval: *minErrorRetryInterval,
+			MaxErrorRetryInterval: *maxErrorRetryInterval,
 		},
 		Audit:                  auditEmitter,
 		Courier:                courier,
