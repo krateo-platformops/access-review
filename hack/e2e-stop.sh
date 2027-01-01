@@ -82,6 +82,7 @@ helm install access-review-crds "$W/access-review-crds" -n "$NS" --wait >/dev/nu
 cat > "$W/values.yaml" <<YAML
 image: {pullPolicy: Never}
 controller: {pollInterval: 10s}
+revocations: {confirmAfter: 10s}
 otel: {endpoint: "http://collector.$NS:4318"}
 YAML
 helm install access-review "$W/access-review" -n "$NS" -f "$W/values.yaml" --wait --timeout 3m >/dev/null && pass "the chart is installed, the controller Ready" || { fail "chart"; kubectl -n "$NS" describe pods -l $SEL | tail -20; exit 1; }

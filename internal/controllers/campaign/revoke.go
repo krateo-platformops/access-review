@@ -12,8 +12,10 @@ import (
 	"github.com/krateo-platformops/access-review/internal/report"
 	"github.com/krateo-platformops/audit"
 	plumbingevent "github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/plumbing/ptr"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -43,6 +45,9 @@ const (
 	opUpdate
 	// opManual: other subjects remain and the controller may not bind the role.
 	opManual
+	// opLeft: every grant was revoked twice and is there again. Something
+	// keeps it, so it is not revoked a third time; the report says so.
+	opLeft
 )
 
 // rebindPolicy is the set of roles the controller holds RBAC `bind` on.
@@ -141,7 +146,7 @@ type revocationPlan struct {
 func (p *revocationPlan) pending() int {
 	n := 0
 	for _, b := range p.bindings {
-		if b.op != opManual {
+		if b.op != opManual && b.op != opLeft {
 			n += len(b.grants)
 		}
 	}
@@ -149,7 +154,7 @@ func (p *revocationPlan) pending() int {
 }
 
 // inEffect reports whether the revocation of a grant the plan was made for is in effect: its subject was found no
-// longer in the binding. A grant still to apply, left to a person or unread is not.
+// longer in the binding. A grant still to apply, left to a person, back after two revocations or unread is not.
 func (p *revocationPlan) inEffect(id string) bool {
 	for _, b := range p.bindings {
 		for _, g := range b.grants {
@@ -320,6 +325,9 @@ func (e *external) planRevocations(ctx context.Context, cr *campaignv1alpha1.Acc
 			b.refusedByAPIServer = true
 			b.reason = refusedReason(cr, b)
 		}
+		if b.op != opManual && allIn(b.grants, cr.Status.RepeatedRevocations) {
+			b.op = opLeft
+		}
 		plan.bindings = append(plan.bindings, b)
 	}
 	return plan
@@ -363,6 +371,28 @@ func anyIn(gs []report.GrantRecord, ids []string) bool {
 		}
 	}
 	return false
+}
+
+func allIn(gs []report.GrantRecord, ids []string) bool {
+	for _, g := range gs {
+		if !contains(ids, g.ID) {
+			return false
+		}
+	}
+	return true
+}
+
+// applied notes the grants of a binding that was changed. One that was revoked before had come back.
+func (e *external) applied(cr *campaignv1alpha1.AccessReviewCampaign, gs []report.GrantRecord) {
+	var again []report.GrantRecord
+	for _, g := range gs {
+		if contains(cr.Status.AppliedRevocations, g.ID) {
+			again = append(again, g)
+		}
+	}
+	cr.Status.RepeatedRevocations = addIDs(cr.Status.RepeatedRevocations, again)
+	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, gs)
+	cr.Status.LastRevocationAt = ptr.To(metav1.NewTime(e.now()))
 }
 
 // refusedReason is the reason recorded when the apiserver refused the update,
@@ -473,7 +503,7 @@ func (e *external) deleteBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 		e.rememberBinding(g.ID, ref)
 		e.emitRevoke(ctx, cr, ref, g, verbDelete, audit.OutcomeSuccess, 0)
 	}
-	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, b.grants)
+	e.applied(cr, b.grants)
 	return nil
 }
 
@@ -509,6 +539,6 @@ func (e *external) updateBinding(ctx context.Context, cr *campaignv1alpha1.Acces
 		e.rememberBinding(g.ID, ref)
 		e.emitRevoke(ctx, cr, ref, g, verbUpdate, audit.OutcomeSuccess, 0)
 	}
-	cr.Status.AppliedRevocations = addIDs(cr.Status.AppliedRevocations, b.grants)
+	e.applied(cr, b.grants)
 	return nil
 }

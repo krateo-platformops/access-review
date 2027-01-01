@@ -43,6 +43,12 @@ spec:
               value: {{ include "access-review.rebindableClusterRolesEnv" . | quote }}
             - name: ACCESS_REVIEW_REBINDABLE_ROLES
               value: {{ include "access-review.rebindableRolesEnv" . | quote }}
+            - name: ACCESS_REVIEW_CONFIRM_AFTER
+              value: {{ .Values.revocations.confirmAfter | quote }}
+            - name: ACCESS_REVIEW_LATER_LOOK_PERIOD
+              value: {{ .Values.revocations.laterLookPeriod | quote }}
+            - name: ACCESS_REVIEW_MANAGED_BY_DETAIL_KEYS
+              value: {{ join "," .Values.revocations.managedByDetailKeys | quote }}
             # The audit actor: every audit record names this pod's ServiceAccount,
             # system:serviceaccount:<namespace>:<name> (downward API).
             - name: POD_NAMESPACE

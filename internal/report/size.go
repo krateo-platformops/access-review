@@ -15,7 +15,7 @@ const (
 
 	// BudgetPercent is the share of that limit a review may be expected to use. The rest is the margin: for
 	// what the estimate does not know (a longer comment than allowed for, an unusually long manual-action reason,
-	// a revocation reason, escapes in free text).
+	// another binding that grants a revoked role, escapes in free text).
 	BudgetPercent = 80
 
 	// CommentAllowance is the length the estimate allows each grant's comment. The page writes none; the limit
@@ -58,7 +58,8 @@ func worstCase(g GrantRecord) EvidenceGrant {
 // dates, as the controller will write them) if every one of grants is decided, with the allowances above.
 func EstimateEvidenceBytes(base Evidence, grants []GrantRecord) (int, error) {
 	e := base
-	e.Summary = EvidenceSummary{TotalGrants: len(grants), ExpiredRevoked: len(grants)}
+	e.Summary = EvidenceSummary{TotalGrants: len(grants), ExpiredRevoked: len(grants), StillGranted: len(grants), NotConfirmed: len(grants)}
+	e.RevocationCheck = &RevocationCheck{CheckedAt: decidedAtLayout, Note: RevocationNote, Unread: strings.Repeat("x", CommentAllowance)}
 	e.Grants = make([]EvidenceGrant, 0, len(grants))
 	for _, g := range grants {
 		e.Grants = append(e.Grants, worstCase(g))

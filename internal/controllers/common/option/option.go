@@ -63,4 +63,13 @@ type SetupOptions struct {
 	// RebindableRoles: namespaced Roles the controller holds `bind` on, as
 	// "<namespace>/<name>" (chart values rbac.rebindableRoles).
 	RebindableRoles []string
+
+	// ConfirmAfter: how long after the last revocation the revoked grants are looked at a second time, before the report.
+	ConfirmAfter time.Duration
+
+	// LaterLookPeriod: how long after its close a campaign's revoked grants are looked at, every hour. 0: never.
+	LaterLookPeriod time.Duration
+
+	// ManagedByDetailKeys: labels and annotations of a binding that say what in the managing tool made it.
+	ManagedByDetailKeys []string
 }

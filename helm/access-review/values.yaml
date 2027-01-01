@@ -58,6 +58,21 @@ rbac:
     groups:
       - admins
 
+# Whether a revocation lasts. A binding can be kept by something that makes it again when it is deleted (a policy, a
+# release, another controller), so the cluster is looked at a second time before the report is written. Only a grant that
+# is gone then is reported as Revoked; the others are StillGranted, or NotConfirmed when the bindings cannot be read.
+revocations:
+  # How long after the last revocation the second look is made. A review with a revocation closes this much later.
+  confirmAfter: 5m
+  # How long after its close a campaign's revoked grants are looked at, every hour. What is held again is said in
+  # status.laterLook and on the page; nothing is deleted and the report is not changed. 0s switches it off.
+  laterLookPeriod: 720h
+  # Labels or annotations of a binding that name what made it. The first one that is set is shown beside the
+  # app.kubernetes.io/managed-by label.
+  managedByDetailKeys:
+    - generate.kyverno.io/policy-name
+    - meta.helm.sh/release-name
+
 # OpenTelemetry export. The controller's audit records are the record an auditor reads, so they are on by default.
 otel:
   # OTLP export of the audit records (OTEL_AUDIT_LOGS_ENABLED). The application log stays on stderr. The endpoint
@@ -114,6 +129,14 @@ portal:
   # carries ("/tenants" when groups are full paths).
   tenantGroups:
     - tenants
+  # What the page says about ending a right that a tool gives: one entry for each tool (by: the value of the binding's
+  # app.kubernetes.io/managed-by label, or the kind of its owner), or for one policy or release of it (detail). An entry with
+  # the same detail goes before one without. textKey is an optional key of the portal's catalog. Without an entry the page
+  # says in general words to end the right where the tool is told to give it.
+  #   - by: kyverno
+  #     detail: team-readers
+  #     text: Take the person out of the team. The policy then no longer gives this role.
+  managedByHints: []
   # Sidebar placement.
   nav:
     group: Administration

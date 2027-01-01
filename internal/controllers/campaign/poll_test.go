@@ -10,7 +10,7 @@ import (
 
 func TestPollUntilDeadline(t *testing.T) {
 	now := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
-	hook := pollUntilDeadline(func() time.Time { return now })
+	hook := pollUntilDue(func() time.Time { return now })
 	poll := 2 * time.Minute
 	at := func(d time.Duration) *campaignv1alpha1.AccessReviewCampaign {
 		tm := metav1.NewTime(now.Add(d))

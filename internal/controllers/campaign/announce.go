@@ -83,7 +83,7 @@ func (e *external) announceRevocations(ctx context.Context, cr *campaignv1alpha1
 	}
 	var notes []note
 	for _, b := range plan.bindings {
-		if b.op == opManual {
+		if b.op == opManual || b.op == opLeft {
 			continue
 		}
 		verb := verbDelete

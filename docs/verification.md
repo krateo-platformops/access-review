@@ -36,6 +36,11 @@ applied (fake client with interceptors):
 
 `names_envtest_test.go` repeats it with the uids and creation times of a real apiserver.
 
+`internal/controllers/campaign/lasting_test.go` covers the second look at revoked grants: the wait; a binding that comes
+back once, twice, under another name or cluster-wide; another role or namespace, which is not the same access; a stale
+cache; bindings that cannot be listed, for an hour and then closed as not confirmed; later looks, which delete nothing and
+send one event per return.
+
 ## 2. Unit — evidence core
 `internal/report/report_test.go` covers the report primitives:
 `GrantID` is stable and collision-free across every identity field (including

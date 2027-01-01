@@ -156,14 +156,16 @@ spec:
     - forPath: markdownKey
       expression: >-
         ${ if (.reportSummary // "") == "" then ""
-           elif (.reportRef.name // "") == "" then "app.access-reviews.report.info-short"
-           else "app.access-reviews.report.info-{{ if $plain }}plain{{ else }}fenced{{ end }}" end }
+           elif (.reportRef.name // "") == "" then (if (.checkedAt // "") == "" then "app.access-reviews.report.info-short" else "app.access-reviews.report.info-short-checked" end)
+           elif (.checkedAt // "") == "" then "app.access-reviews.report.info-{{ if $plain }}plain{{ else }}fenced{{ end }}"
+           else "app.access-reviews.report.info-{{ if $plain }}plain{{ else }}fenced{{ end }}-checked" end }
     - forPath: markdownParams
       expression: >-
         ${ (.reportCounts // {}) as $c
            | { closedAt: (if .reportClosedAt == "" then "unknown" else .reportClosedAt end),
                total: ($c.total // 0), kept: ($c.kept // 0), revoked: ($c.revoked // 0), expiredKept: ($c.expiredKept // 0),
                expiredRevoked: ($c.expiredRevoked // 0), manual: ($c.manual // 0),
+               stillGranted: ($c.stillGranted // 0), notConfirmed: ($c.notConfirmed // 0),
                sha: (if .reportSha == "" then "none" else .reportSha end),
                namespace: (.reportRef.namespace // ""), name: (.reportRef.name // ""),
                jsonpath: "'{.data.evidence\\.json}'" } }

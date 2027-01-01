@@ -176,6 +176,10 @@ func grantEvent(c campaignv1alpha1.AuditCampaign, g *campaignv1alpha1.AuditGrant
 	}
 	ev.Action = auditActionRevoke
 	ev.AffectedUser = affectedUser(report.GrantRecord{SubjectKind: g.Subject.Kind, SubjectNamespace: g.Subject.Namespace, SubjectName: g.Subject.Name})
+	if s.Step == campaignv1alpha1.AuditStepHeld {
+		ev.Message = bodyGrantHeld // found by reading: no request to change anything was sent
+		return ev
+	}
 	ev.HTTPMethod, ev.StatusCode = sentMethod(s.Verb, s.Outcome), int(s.StatusCode)
 	switch {
 	case s.Step == campaignv1alpha1.AuditStepDenied:
@@ -234,7 +238,7 @@ func apply(spec *campaignv1alpha1.AccessReviewAuditSpec, notes []note) []note {
 			if !n.drop {
 				g.Decision, g.Subject = n.grant.Decision, n.grant.Subject
 				// The binding a revocation acted on stays: by the close it may be gone, or be another one of the same name.
-				if n.step.Step != campaignv1alpha1.AuditStepDecided || g.Binding.UID == "" {
+				if (n.step.Step != campaignv1alpha1.AuditStepDecided && n.step.Step != campaignv1alpha1.AuditStepHeld) || g.Binding.UID == "" {
 					g.Binding, g.Preview = n.grant.Binding, n.grant.Preview
 				}
 			}
@@ -321,7 +325,7 @@ func putStep(steps *[]campaignv1alpha1.AuditStep, n note) bool {
 }
 
 // prune removes the failed attempts whose record is sent, where another step says how it went on. With that, and with what
-// putStep does not take, an entry has at most four steps: failed, refused, then revoked or denied, and decided.
+// putStep does not take, an entry has at most five steps: failed, refused, then revoked or denied, held, and decided.
 func prune(spec *campaignv1alpha1.AccessReviewAuditSpec) {
 	for i := range spec.Grants {
 		steps := &spec.Grants[i].Steps
